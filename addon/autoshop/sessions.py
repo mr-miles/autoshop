@@ -250,6 +250,7 @@ def add_line(
     version=None,
     asked=False,
     actor="claude",
+    respond=True,
 ):
     s = _live(conn, session_id)
     _check_version(s, version)
@@ -279,7 +280,7 @@ def add_line(
         )
         _asked(conn, s, asked)
         _touch(conn, s)
-    return view(conn, session_id)
+    return view(conn, session_id) if respond else None
 
 
 def set_line(
@@ -294,6 +295,7 @@ def set_line(
     version=None,
     asked=False,
     actor="claude",
+    respond=True,
 ):
     s = _live(conn, session_id)
     _check_version(s, version)
@@ -318,7 +320,7 @@ def set_line(
         if v is not None
     }
     if not changes and not asked:
-        return view(conn, session_id)
+        return view(conn, session_id) if respond else None
     with db.tx(conn):
         before = {k: line[k] for k in changes}
         if changes:
@@ -346,6 +348,22 @@ def set_line(
                 )
         _asked(conn, s, asked)
         _touch(conn, s)
+    return view(conn, session_id) if respond else None
+
+
+def edit_lines(conn, session_id, edits=(), adds=(), version=None, asked=False, actor="claude"):
+    """Many line changes in one call: all applied, or none. Returns the order once."""
+    s = _live(conn, session_id)
+    _check_version(s, version)
+    if not edits and not adds:
+        raise ApiError(400, "invalid_request", "Send at least one edit or add.")
+    with db.tx(conn):
+        for e in edits:
+            e = dict(e)
+            set_line(conn, session_id, e.pop("line_id"), respond=False, actor=actor, **e)
+        for a in adds:
+            add_line(conn, session_id, respond=False, actor=actor, **dict(a))
+        _asked(conn, s, asked)
     return view(conn, session_id)
 
 

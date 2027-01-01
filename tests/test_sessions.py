@@ -247,3 +247,37 @@ class Reopen(unittest.TestCase):  # ORD-12
         with self.assertRaises(db.ApiError) as e:
             sessions.reopen(c, pid)
         self.assertEqual(e.exception.code, "order_not_editable")
+
+
+class BatchEdit(unittest.TestCase):
+    def test_many_changes_one_version_and_all_or_nothing(self):
+        c, shop = world()
+        s = sessions.start(c, shop, TODAY)
+        a, b = s["lines"]
+        sessions.approve(c, s["id"], 1, 0)
+        v = sessions.view(c, s["id"])["version"]
+        out = sessions.edit_lines(
+            c,
+            s["id"],
+            edits=[
+                {"line_id": a["id"], "price_p": 300, "state": "in_basket"},
+                {"line_id": b["id"], "price_p": 250, "quantity": 2},
+            ],
+            adds=[{"product_id": 10, "quantity": 1, "price_p": 100}],
+            asked=True,
+        )
+        self.assertEqual(out["basket_total_p"], 300 + 250 + 100)
+        self.assertEqual(len(out["lines"]), 3)
+        self.assertEqual(out["state"], "open")
+        self.assertEqual(out["questions_asked"], 1)
+        before = sessions.view(c, s["id"])
+        with self.assertRaises(db.ApiError):  # second edit is bad: the first must not stick
+            sessions.edit_lines(
+                c,
+                s["id"],
+                edits=[{"line_id": a["id"], "price_p": 999}, {"line_id": 99999, "price_p": 1}],
+            )
+        self.assertEqual(sessions.view(c, s["id"]), before)
+        with self.assertRaises(db.ApiError) as e:
+            sessions.edit_lines(c, s["id"], edits=[{"line_id": a["id"], "price_p": 1}], version=v)
+        self.assertEqual(e.exception.code, "changed_by_someone_else")

@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.5
+- Add edit_lines (PATCH /sessions/{id}/lines): change and add many lines in one call, all or none, with the order returned once.
+
 ## 0.1.4
 - Add reopen_order (POST /purchases/{id}/reopen): change a submitted order until its prices are finalised. Edit the lines, approve again and submit: the same order is updated, not duplicated.
 

@@ -14,7 +14,7 @@ from pydantic import BaseModel
 from . import catalog, db, importer, purchases, sessions, suggestions
 from .db import ApiError
 
-VERSION = "0.1.4"
+VERSION = "0.1.5"
 MIN_KEY_LEN = 32
 
 
@@ -36,6 +36,28 @@ class PatchLine(BaseModel):
     quantity: float | None = None
     price_p: int | None = None
     state: str | None = None
+    version: int | None = None
+    asked: bool = False
+
+
+class LineEdit(BaseModel):
+    line_id: int
+    product_id: int | None = None
+    quantity: float | None = None
+    price_p: int | None = None
+    state: str | None = None
+
+
+class NewLine(BaseModel):
+    product_id: int
+    quantity: float = 1
+    price_p: int | None = None
+    item_id: int | None = None
+
+
+class EditLines(BaseModel):
+    edits: list[LineEdit] = []
+    adds: list[NewLine] = []
     version: int | None = None
     asked: bool = False
 
@@ -162,6 +184,14 @@ TOOLS = {
         "Only after approval. total_p includes delivery_p and less discount_p and must match "
         "the approved total. Send an Idempotency-Key header to make repeats safe.",
     ),
+    "edit_lines": (
+        "edit_lines",
+        "Change and add many lines in one call",
+        "Prefer this to set_line/add_line when changing more than one line, for example "
+        "recording every price after filling the basket. edits: [{line_id, product_id, quantity, "
+        "price_p, state}] (only the fields to change), adds: [{product_id, quantity, price_p}]. "
+        "All are applied or none. Returns the order once. Cancels any approval.",
+    ),
     "abandon": (
         "abandon_order",
         "Close a session without ordering",
@@ -224,7 +254,8 @@ Order workflow:
 lists due items with no product at this shop: find one on the shop's site, then add_product and \
 link_product (is_default=true) so it is not asked again.
 2. Review with the person. Ask only about unclear items, and pass asked=true on the call that \
-follows so questions are counted. set_line changes quantity or product. state=dropped removes a \
+follows so questions are counted. For several lines use edit_lines (one call, all or none); \
+set_line changes quantity or product. state=dropped removes a \
 line (paused until the shop's next order). state=unavailable keeps it for next time. add_line \
 adds anything not on the list.
 3. Fill the basket in the browser and record each line's price_p from it.
@@ -320,6 +351,17 @@ def create_app(
     @app.patch(f"{r}/sessions/{{sid}}/lines/{{line_id}}", dependencies=guard)
     def patch_line(sid: int, line_id: int, body: PatchLine, conn=Depends(conn_dep)):
         return sessions.set_line(conn, sid, line_id, **body.model_dump())
+
+    @app.patch(f"{r}/sessions/{{sid}}/lines", dependencies=guard)
+    def edit_lines(sid: int, body: EditLines, conn=Depends(conn_dep)):
+        return sessions.edit_lines(
+            conn,
+            sid,
+            [e.model_dump(exclude_none=True) for e in body.edits],
+            [a.model_dump() for a in body.adds],
+            body.version,
+            body.asked,
+        )
 
     @app.post(f"{r}/sessions/{{sid}}/approve", dependencies=guard)
     def approve(sid: int, body: Approve, conn=Depends(conn_dep)):
