@@ -14,7 +14,7 @@ from pydantic import BaseModel
 from . import catalog, db, importer, purchases, sessions, suggestions
 from .db import ApiError
 
-VERSION = "0.1.11"
+VERSION = "0.1.12"
 MIN_KEY_LEN = 32
 
 
@@ -174,7 +174,13 @@ TOOLS = {
         "Start an order session for one shop. Returns that shop's suggested lines, "
         "and any items that are due but have no product at the shop.",
     ),
-    "get_session": ("get_order", "Read an order session", "Lines, basket total, warnings."),
+    "get_session": (
+        "get_order",
+        "Read an order session",
+        "Lines, basket total, warnings. ?detail=summary leaves out the lines and lists the ids "
+        "of those without a price or pack; ?only=needs_price or needs_pack returns just those "
+        "lines. Use these on long orders.",
+    ),
     "get_draft": (
         "get_order_draft",
         "Read the lists as they were at the start",
@@ -215,7 +221,9 @@ TOOLS = {
         "recording every price after filling the basket. edits: [{line_id, product_id, quantity, "
         "price_p, state, unit_size, pack_unit, units_per_pack}] (only the fields to change), adds: "
         "[{product_id, quantity, price_p, ...}]. "
-        "All are applied or none. Returns the order once. Cancels any approval.",
+        "All are applied or none. Cancels any approval. Send ALL the lines in one call, with "
+        "?detail=summary so the reply is short: totals, warnings and the ids of lines still "
+        "without a price or pack.",
     ),
     "abandon": (
         "abandon_order",
@@ -274,7 +282,8 @@ Order workflow:
 needs_product lists due items with no product here: find one on the shop's site, then \
 add_product and link_product (is_default=true).
 2. Review with the person. Ask only about unclear items; pass asked=true on the next call so \
-questions are counted. Use edit_lines for several lines (all or none), set_line for one. \
+questions are counted. Use edit_lines for all changed lines in one call (all or none), with ?detail=summary to keep \
+replies short; set_line for one. \
 state=dropped removes a line (paused until the shop's next order); state=unavailable keeps it \
 for next time. add_line adds anything else; needed_amount is what they want, e.g. 12 cans.
 3. Fill the basket in the browser. Lines hold what is needed, not the pack: choose the pack on \
@@ -289,9 +298,9 @@ delivery_p, discount_p, the same total_p and a unique idempotency-key.
 edit, approve again, submit_order.
 
 After delivery: get_history state=placed lists orders without final prices; read the order \
-page, then finalise_order, marking price_changed, substituted or missing lines. Items left out: \
-In-person shopping is recorded by a person, not you: never record an online order that way. Read error \
-codes and explain them plainly.
+page, then finalise_order, marking price_changed, substituted or missing lines. \
+In-person shopping is recorded by a person, not you: never record an online order that way. Explain error codes \
+plainly.
 """
 
 
@@ -384,24 +393,32 @@ def create_app(
         return sessions.start(conn, body.shop_id, today())
 
     @app.get(f"{r}/sessions/{{sid}}", dependencies=guard)
-    def get_session(sid: int, conn=Depends(conn_dep)):
-        return sessions.view(conn, sid)
+    def get_session(
+        sid: int, detail: str = "full", only: str | None = None, conn=Depends(conn_dep)
+    ):
+        sessions.check_shape(detail, only)
+        return sessions.shape(sessions.view(conn, sid), detail, only)
 
     @app.get(f"{r}/sessions/{{sid}}/draft", dependencies=guard)
     def get_draft(sid: int, conn=Depends(conn_dep)):
         return sessions.draft(conn, sid)
 
     @app.post(f"{r}/sessions/{{sid}}/lines", status_code=201, dependencies=guard)
-    def add_line(sid: int, body: AddLine, conn=Depends(conn_dep)):
-        return sessions.add_line(conn, sid, **body.model_dump())
+    def add_line(sid: int, body: AddLine, detail: str = "full", conn=Depends(conn_dep)):
+        sessions.check_shape(detail)  # refuse a bad detail before changing anything
+        return sessions.shape(sessions.add_line(conn, sid, **body.model_dump()), detail)
 
     @app.patch(f"{r}/sessions/{{sid}}/lines/{{line_id}}", dependencies=guard)
-    def patch_line(sid: int, line_id: int, body: PatchLine, conn=Depends(conn_dep)):
-        return sessions.set_line(conn, sid, line_id, **body.model_dump())
+    def patch_line(
+        sid: int, line_id: int, body: PatchLine, detail: str = "full", conn=Depends(conn_dep)
+    ):
+        sessions.check_shape(detail)
+        return sessions.shape(sessions.set_line(conn, sid, line_id, **body.model_dump()), detail)
 
     @app.patch(f"{r}/sessions/{{sid}}/lines", dependencies=guard)
-    def edit_lines(sid: int, body: EditLines, conn=Depends(conn_dep)):
-        return sessions.edit_lines(
+    def edit_lines(sid: int, body: EditLines, detail: str = "full", conn=Depends(conn_dep)):
+        sessions.check_shape(detail)
+        out = sessions.edit_lines(
             conn,
             sid,
             [e.model_dump(exclude_none=True) for e in body.edits],
@@ -409,14 +426,17 @@ def create_app(
             body.version,
             body.asked,
         )
+        return sessions.shape(out, detail)
 
     @app.post(f"{r}/sessions/{{sid}}/approve", dependencies=guard)
-    def approve(sid: int, body: Approve, conn=Depends(conn_dep)):
+    def approve(sid: int, body: Approve, detail: str = "full", conn=Depends(conn_dep)):
+        sessions.check_shape(detail)
         if not conn.execute("SELECT 1 FROM person WHERE id=?", (body.person_id,)).fetchone():
             raise ApiError(404, "not_found", f"Person {body.person_id} not found")
-        return sessions.approve(
+        out = sessions.approve(
             conn, sid, body.person_id, body.total_p, body.version, body.confirm_amounts
         )
+        return sessions.shape(out, detail)
 
     @app.post(f"{r}/sessions/{{sid}}/submit", status_code=201, dependencies=guard)
     def submit(

@@ -289,3 +289,37 @@ def test_integration_key_must_be_long_and_different(tmp_path):
     for bad in ("short", KEY):
         with pytest.raises(ValueError):
             api.create_app(str(tmp_path / "b.db"), KEY, integration_key=bad)
+
+
+def test_summary_replies_stay_short_on_long_orders(client):
+    s = client.get("/api/v1/shops", headers=H).json()["shops"][0]["id"]
+    item = client.post(
+        "/api/v1/items", headers=H, json={"name": "tin", "base_unit": "each"}
+    ).json()["id"]
+    sid = client.post("/api/v1/sessions", headers=H, json={"shop_id": s}).json()["id"]
+    lines = []
+    for n in range(80):
+        p = client.post(
+            "/api/v1/products", headers=H, json={"shop_id": s, "name": f"Tin {n}"}
+        ).json()["id"]
+        lines.append({"product_id": p, "item_id": item, "quantity": 1})
+    base = f"/api/v1/sessions/{sid}"
+    full = client.patch(f"{base}/lines", headers=H, json={"adds": lines}).json()
+    assert len(full["lines"]) == 80
+    short = client.patch(f"{base}/lines?detail=summary", headers=H, json={"adds": lines[:1]})
+    body = short.json()
+    assert "lines" not in body and body["line_count"] == 81
+    assert len(body["lines_without_price"]) == 81 and len(body["lines_without_pack"]) == 81
+    assert len(short.content) < len(client.get(base, headers=H).content) / 10
+    # fix one line's price and pack: the lists shrink, and only lines needing work can be asked for
+    first = full["lines"][0]["id"]
+    body = client.patch(
+        f"{base}/lines/{first}?detail=summary",
+        headers=H,
+        json={"price_p": 100, "unit_size": 1, "pack_unit": "each"},
+    ).json()
+    assert first not in body["lines_without_price"] and first not in body["lines_without_pack"]
+    only = client.get(f"{base}?only=needs_price", headers=H).json()
+    assert len(only["lines"]) == 80 and all(ln["price_p"] is None for ln in only["lines"])
+    bad = client.get(f"{base}?detail=tiny", headers=H)
+    assert bad.status_code == 400 and bad.json()["error"]["code"] == "invalid_request"

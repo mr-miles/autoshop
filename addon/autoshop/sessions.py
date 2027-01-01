@@ -58,6 +58,37 @@ def _checked_pack(conn, item_id, pack):
     return pack
 
 
+def check_shape(detail, only=None):
+    if detail not in ("full", "summary"):
+        raise ApiError(400, "invalid_request", "detail must be full or summary.")
+    if only not in (None, "needs_price", "needs_pack"):
+        raise ApiError(400, "invalid_request", "only must be needs_price or needs_pack.")
+
+
+def shape(v, detail="full", only=None):
+    """How much of the order to send back. Long orders make every reply large, so callers doing
+    bulk work can ask for 'summary': totals, warnings and which lines still need a price or pack.
+    `only` (needs_price or needs_pack) keeps just those lines in a full reply."""
+    check_shape(detail, only)
+    live = [ln for ln in v["lines"] if ln["state"] in ("ready", "in_basket")]
+    no_price = [ln["id"] for ln in live if ln["price_p"] is None]
+    no_pack = [ln["id"] for ln in live if not ln["pack_amount"]]
+    if detail == "summary":
+        keys = ("id", "version", "state", "shop", "basket_total_p", "approved_total_p")
+        out = {k: v[k] for k in keys}
+        out.update(
+            warnings=v["warnings"],
+            line_count=len(v["lines"]),
+            lines_without_price=no_price,
+            lines_without_pack=no_pack,
+        )
+        return out
+    if only:
+        ids = set(no_price if only == "needs_price" else no_pack)
+        v = {**v, "lines": [ln for ln in v["lines"] if ln["id"] in ids]}
+    return v
+
+
 def view(conn, session_id):
     s = _row(conn, "order_session", session_id, "Session")
     shop = conn.execute("SELECT * FROM shop WHERE id=?", (s["shop_id"],)).fetchone()
