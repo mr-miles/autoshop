@@ -349,55 +349,15 @@ def purchases_lines(c, pid):
     return c.execute("SELECT * FROM purchase_line WHERE purchase_id=?", (pid,)).fetchall()
 
 
-class LeftOut(unittest.TestCase):
-    def test_removed_items_stop_being_overdue_until_the_next_order_starts(self):
-        from autoshop import catalog, purchases
+class ItemStatus(unittest.TestCase):
+    def test_paused_item_is_not_shown_as_overdue(self):
+        from autoshop import catalog
 
         c, shop = world()
-        suggestions.refresh(c, TODAY)  # oats and rice both due and suggested
-        self.assertEqual(
-            c.execute("SELECT count(*) FROM suggestion WHERE outcome='pending'").fetchone()[0], 2
-        )
-        # the order is recorded without a session, and rice is left out on purpose
-        purchases.record(
-            c,
-            shop_id=shop,
-            bought_on="2027-01-04",
-            total_p=300,
-            shop_order_no="L1",
-            lines=[
-                {
-                    "name_as_sold": "Oats 1kg",
-                    "item_id": 1,
-                    "product_id": 10,
-                    "quantity": 1,
-                    "price_p": 300,
-                    "unit_size": 1,
-                    "pack_unit": "each",
-                }
-            ],
-            source="order",
-            today=TODAY,
-        )
         later = date(2027, 1, 3)  # rice was due on 1 Jan
         rice = catalog.get_item(c, 2, later)
         self.assertTrue(rice["overdue"] and rice["paused"] is None)
-        out = suggestions.remove(c, [2, 2], TODAY)  # repeats are ignored
-        self.assertEqual(out["removed"], [2])
+        suggestions.start_pause(c, 2, "next_start", TODAY)
         rice = catalog.get_item(c, 2, later)
         self.assertFalse(rice["overdue"])
         self.assertEqual(rice["paused"]["ends"], "next_start")
-        self.assertEqual(
-            c.execute("SELECT outcome FROM suggestion WHERE item_id=2").fetchone()[0], "removed"
-        )
-        suggestions.refresh(c, TODAY)  # not suggested again meanwhile
-        self.assertEqual(
-            c.execute(
-                "SELECT count(*) FROM suggestion WHERE item_id=2 AND outcome='pending'"
-            ).fetchone()[0],
-            0,
-        )
-        s = sessions.start(c, shop, TODAY)  # the shop's next order starts: checked again
-        self.assertIn(2, [ln["item_id"] for ln in s["lines"]])
-        with self.assertRaises(db.ApiError):
-            suggestions.remove(c, [999], TODAY)

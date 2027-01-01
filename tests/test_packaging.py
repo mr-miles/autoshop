@@ -27,3 +27,5 @@ def test_run_script_keeps_the_key_out_of_logs():
     run = (ROOT / "addon/run.sh").read_text()
     assert "bashio::config 'claude_key'" in run
     assert not re.search(r"log\.\w+.*CLAUDE_KEY", run)
+    assert "bashio::config 'integration_key'" in run
+    assert not re.search(r"log\.\w+.*INTEGRATION_KEY", run)

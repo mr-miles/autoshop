@@ -1,8 +1,8 @@
 # Changelog
 
 ## 0.1.11
-- Add remove_suggestions (POST /suggestions/remove): for items that were suggested or overdue but deliberately left out of an order, such as one saved with record_purchase. It closes any pending suggestion as removed and pauses the item until the shop's next order starts, as removing a line during an order does.
-- Items now show `paused` and `overdue` (past due and not paused), so a removed item no longer looks overdue.
+- record_purchase can no longer be used by Claude: POST /api/v1/purchases needs the optional integration_key (a person's key), which opens nothing else, and it is no longer a tool. Without an integration_key nobody can use it. Online orders go through start_order and submit_order.
+- Items now show `paused` and `overdue` (past due and not paused), so a paused item no longer looks overdue.
 
 ## 0.1.10
 - One-off database upgrade (schema version 4): order 32, recorded again with record_purchase, was saved as final, so a missing item or changed price could not be recorded. It is set back to a placed order (its lines and pack sizes are untouched), so finalise_order and reopen_order work on it. Only applies to a receipt-sourced, final order with id 32.

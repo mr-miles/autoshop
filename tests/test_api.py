@@ -9,10 +9,13 @@ KEY = "k" * 40
 H = {"Authorization": f"Bearer {KEY}"}
 
 
+PERSON = "p" * 40
+
+
 @pytest.fixture
 def client(tmp_path):
     path = str(tmp_path / "t.db")
-    app = api.create_app(path, KEY, today=lambda: date(2027, 1, 1))
+    app = api.create_app(path, KEY, today=lambda: date(2027, 1, 1), integration_key=PERSON)
     conn = db.connect(path)
     conn.execute("INSERT INTO person(id,name) VALUES (1,'Miles')")
     conn.close()
@@ -138,7 +141,6 @@ def test_spec_is_public_and_names_every_tool(client):
         "submit_order",
         "abandon_order",
         "get_history",
-        "record_purchase",
         "finalise_order",
         "get_items",
         "add_product",
@@ -253,3 +255,37 @@ def test_need_first_then_pack_on_the_line(client):
         f"/api/v1/sessions/{sid2}/lines", headers=H, json={"product_id": p["id"], "item_id": cola}
     ).json()
     assert v["lines"][-1]["pack"] == "6 x 330 ml"
+
+
+def test_only_a_person_can_record_a_purchase(client, tmp_path):
+    s = client.get("/api/v1/shops", headers=H).json()["shops"][0]["id"]
+    body = {
+        "shop_id": s,
+        "bought_on": "2027-01-02",
+        "total_p": 300,
+        "lines": [{"name_as_sold": "Milk", "price_p": 300}],
+    }
+    by_claude = client.post("/api/v1/purchases", headers=H, json=body)
+    assert by_claude.status_code == 403 and by_claude.json()["error"]["code"] == "person_only"
+    assert client.post("/api/v1/purchases", json=body).json()["error"]["code"] == "key_missing"
+    person = {"Authorization": f"Bearer {PERSON}"}
+    assert client.post("/api/v1/purchases", headers=person, json=body).status_code == 201
+    # the person's key opens nothing else, and the endpoint is not a tool
+    other = client.get("/api/v1/shops", headers=person)
+    assert other.status_code == 403 and other.json()["error"]["code"] == "key_not_allowed"
+    spec = client.get("/api/v1/openapi.json").json()
+    assert "post" not in spec["paths"].get("/api/v1/purchases", {})
+    assert "record_purchase" not in api.INSTRUCTIONS
+
+
+def test_without_an_integration_key_nobody_can_record_a_purchase(tmp_path):
+    app = api.create_app(str(tmp_path / "n.db"), KEY, today=lambda: date(2027, 1, 1))
+    c = TestClient(app)
+    r = c.post("/api/v1/purchases", headers=H, json={})
+    assert r.status_code == 403 and r.json()["error"]["code"] == "person_only"
+
+
+def test_integration_key_must_be_long_and_different(tmp_path):
+    for bad in ("short", KEY):
+        with pytest.raises(ValueError):
+            api.create_app(str(tmp_path / "b.db"), KEY, integration_key=bad)

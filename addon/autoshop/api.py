@@ -140,10 +140,6 @@ class PurchaseLine(BaseModel):
     price_p: int | None = None
 
 
-class RemoveSuggestions(BaseModel):
-    item_ids: list[int]
-
-
 class NewPurchase(BaseModel):
     shop_id: int
     bought_on: str
@@ -232,26 +228,12 @@ TOOLS = {
         "Starts a session holding the order's lines. Edit, get approval and submit_order "
         "again: that updates the same order. Refused once the order is finalised.",
     ),
-    "remove_suggestions": (
-        "remove_suggestions",
-        "Record items suggested or overdue but not bought",
-        "For items that were suggested or overdue but deliberately left out of an order, "
-        "especially one saved with record_purchase or reopened. Closes any pending suggestion as "
-        "removed and pauses the item until the shop's next order starts, as removing a line "
-        "during an order does.",
-    ),
     "list_purchases": (
         "get_history",
         "List purchases",
         "Filter by shop, item and state. state=placed lists orders with no final prices.",
     ),
     "get_purchase": ("get_purchase", "Read one purchase", "A purchase with its lines."),
-    "new_purchase": (
-        "record_purchase",
-        "Record shopping done without a session",
-        "For example a receipt. Lines must add up to total_p or the reply is "
-        "total_mismatch. Send accept_difference=true only after a person accepts the gap.",
-    ),
     "finalise": (
         "finalise_order",
         "Record what arrived and what was charged",
@@ -308,17 +290,26 @@ edit, approve again, submit_order.
 
 After delivery: get_history state=placed lists orders without final prices; read the order \
 page, then finalise_order, marking price_changed, substituted or missing lines. Items left out: \
-remove_suggestions. In-person shopping: record_purchase; on total_mismatch ask before accept_difference=true. Read error \
+In-person shopping is recorded by a person, not you: never record an online order that way. Read error \
 codes and explain them plainly.
 """
 
 
 def create_app(
-    db_path: str, claude_key: str | None = None, today: Callable[[], date] = date.today
+    db_path: str,
+    claude_key: str | None = None,
+    today: Callable[[], date] = date.today,
+    integration_key: str | None = None,
 ) -> FastAPI:
     key = claude_key or os.environ.get("AUTOSHOP_CLAUDE_KEY", "")
     if len(key) < MIN_KEY_LEN:
         raise ValueError(f"The Claude key must be at least {MIN_KEY_LEN} characters.")
+    person_key = integration_key or os.environ.get("AUTOSHOP_INTEGRATION_KEY", "")
+    if person_key and (len(person_key) < MIN_KEY_LEN or person_key == key):
+        raise ValueError(
+            f"The integration key must be at least {MIN_KEY_LEN} characters and differ from "
+            "the Claude key."
+        )
     db.migrate(db_path)  # QUAL-6: back up, upgrade, or restore
     db.connect(db_path).close()  # create the schema once
     app = FastAPI(
@@ -341,11 +332,29 @@ def create_app(
             status_code=400,
         )
 
-    def auth(authorization: str | None = Header(default=None)):
+    def who(authorization: str | None) -> str:
         if not authorization or not authorization.startswith("Bearer "):
             raise ApiError(401, "key_missing", "Send the key as 'Authorization: Bearer <key>'.")
-        if not hmac.compare_digest(authorization[7:].encode(), key.encode()):
-            raise ApiError(401, "key_cancelled", "That key is not accepted.")
+        sent = authorization[7:].encode()
+        if hmac.compare_digest(sent, key.encode()):
+            return "claude"
+        if person_key and hmac.compare_digest(sent, person_key.encode()):
+            return "person"
+        raise ApiError(401, "key_cancelled", "That key is not accepted.")
+
+    def auth(authorization: str | None = Header(default=None)):
+        if who(authorization) != "claude":
+            raise ApiError(403, "key_not_allowed", "This key cannot use this request.")
+
+    def person_only(authorization: str | None = Header(default=None)):
+        """Things only a real person may do: the integration key, never Claude's."""
+        if who(authorization) != "person":
+            raise ApiError(
+                403,
+                "person_only",
+                "Only a person can record shopping done without a session. Tell the person "
+                "what to record; online orders go through start_order and submit_order.",
+            )
 
     def conn_dep():
         conn = db.connect(db_path)
@@ -428,10 +437,6 @@ def create_app(
     def reopen(pid: int, conn=Depends(conn_dep)):
         return sessions.reopen(conn, pid)
 
-    @app.post(f"{r}/suggestions/remove", dependencies=guard)
-    def remove_suggestions(body: RemoveSuggestions, conn=Depends(conn_dep)):
-        return suggestions.remove(conn, body.item_ids, today())
-
     @app.get(f"{r}/purchases", dependencies=guard)
     def list_purchases(
         shop: int | None = None,
@@ -446,7 +451,12 @@ def create_app(
     def get_purchase(pid: int, conn=Depends(conn_dep)):
         return purchases.get(conn, pid)
 
-    @app.post(f"{r}/purchases", status_code=201, dependencies=guard)
+    @app.post(
+        f"{r}/purchases",
+        status_code=201,
+        dependencies=[Depends(person_only)],
+        include_in_schema=False,  # not a tool: Claude cannot use it
+    )
     def new_purchase(body: NewPurchase, conn=Depends(conn_dep)):
         data = body.model_dump()
         return purchases.record(conn, today=today(), source="receipt", **data)

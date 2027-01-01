@@ -3,4 +3,7 @@
 export AUTOSHOP_CLAUDE_KEY="$(bashio::config 'claude_key')"
 export AUTOSHOP_DB=/data/autoshop.db
 bashio::log.info "Starting Autoshop on port 8100"
+if bashio::config.has_value 'integration_key'; then
+    export AUTOSHOP_INTEGRATION_KEY="$(bashio::config 'integration_key')"
+fi
 exec python3 -m autoshop
