@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.9
+- Add correct_purchase_lines (PATCH /purchases/{id}/lines): fix the quantity or pack size (unit_size, pack_unit, units_per_pack) on lines of any saved purchase, placed or final, whether it came from an order session or from record_purchase. Prices and totals are not changed. Amounts are worked out again and the items' frequencies are recalculated. reopen_order still only applies to orders made through a session.
+
 ## 0.1.8
 - Fix: a line with no pack was silently given its product's old imported size, often 1, so 12 eggs were saved as 1 egg and 1 kg as 1 g, and due dates came out wrong. The product's size is no longer used: a line must state its own pack (or start from how it was last bought) before it can be approved.
 - Approval is refused with amount_check when a line buys under half or over twice its needed_amount. Fix the pack, or send confirm_amounts=true if it is right.

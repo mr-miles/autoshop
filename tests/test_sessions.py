@@ -347,3 +347,54 @@ class WrongAmounts(unittest.TestCase):
 
 def purchases_lines(c, pid):
     return c.execute("SELECT * FROM purchase_line WHERE purchase_id=?", (pid,)).fetchall()
+
+
+class CorrectSavedOrder(unittest.TestCase):
+    def test_fix_pack_on_a_receipt_order_and_frequency_follows(self):
+        from autoshop import purchases
+
+        c, shop = world()
+        p = purchases.record(
+            c,
+            shop_id=shop,
+            bought_on="2027-01-04",
+            total_p=500,
+            shop_order_no="Q9",
+            lines=[
+                {
+                    "name_as_sold": "Oats 1kg",
+                    "item_id": 1,
+                    "product_id": 10,
+                    "quantity": 1,
+                    "price_p": 500,
+                    "base_amount": 1,
+                }
+            ],  # 1kg saved as 1
+            today=TODAY,
+        )
+        line = p["lines"][0]
+        self.assertEqual((p["source"], p["state"]), ("receipt", "final"))
+        with self.assertRaises(db.ApiError) as e:  # a session reopen cannot help here
+            sessions.reopen(c, p["id"])
+        self.assertEqual(e.exception.code, "order_not_editable")
+        fixed = purchases.correct_lines(
+            c,
+            p["id"],
+            [{"line_id": line["id"], "unit_size": 1, "pack_unit": "each", "units_per_pack": 12}],
+            today=TODAY,
+        )
+        self.assertEqual(fixed["lines"][0]["base_amount"], 12)
+        self.assertEqual(fixed["checkout_total_p"], 500)  # prices and totals untouched
+        self.assertEqual(fixed["lines"][0]["checkout_price_p"], 500)
+        self.assertEqual(
+            c.execute("SELECT count(*) FROM change_log WHERE kind='corrected'").fetchone()[0], 1
+        )
+        with self.assertRaises(db.ApiError) as e:  # an 'each' item cannot have a pack in grams
+            purchases.correct_lines(
+                c, p["id"], [{"line_id": line["id"], "unit_size": 500, "pack_unit": "g"}]
+            )
+        self.assertEqual(e.exception.code, "unit_mismatch")
+        c.execute("UPDATE purchase SET state='cancelled'")
+        with self.assertRaises(db.ApiError) as e:
+            purchases.correct_lines(c, p["id"], [{"line_id": line["id"], "quantity": 2}])
+        self.assertEqual(e.exception.code, "order_not_editable")

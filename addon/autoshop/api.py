@@ -14,7 +14,7 @@ from pydantic import BaseModel
 from . import catalog, db, importer, purchases, sessions, suggestions
 from .db import ApiError
 
-VERSION = "0.1.8"
+VERSION = "0.1.9"
 MIN_KEY_LEN = 32
 
 
@@ -140,6 +140,19 @@ class PurchaseLine(BaseModel):
     price_p: int | None = None
 
 
+class LineCorrection(BaseModel):
+    line_id: int
+    quantity: float | None = None
+    unit_size: float | None = None
+    pack_unit: str | None = None
+    units_per_pack: float | None = None
+    base_amount: float | None = None
+
+
+class CorrectLines(BaseModel):
+    edits: list[LineCorrection]
+
+
 class NewPurchase(BaseModel):
     shop_id: int
     bought_on: str
@@ -228,6 +241,14 @@ TOOLS = {
         "Starts a session holding the order's lines. Edit, get approval and submit_order "
         "again: that updates the same order. Refused once the order is finalised.",
     ),
+    "correct_lines": (
+        "correct_purchase_lines",
+        "Fix quantities or pack sizes on a saved order",
+        "For a purchase already saved (placed or final, from an order or a receipt) whose pack "
+        "sizes or quantities are wrong. edits: [{line_id, quantity, unit_size, pack_unit, "
+        "units_per_pack}], only the fields to change. Prices and totals are not changed. "
+        "Amounts are worked out again and frequencies recalculated for the items.",
+    ),
     "list_purchases": (
         "get_history",
         "List purchases",
@@ -279,8 +300,7 @@ Order workflow:
 1. start_order for one shop. Lines are suggested products with a reason and needed_amount. \
 needs_product lists due items with no product here: find one on the shop's site, then \
 add_product and link_product (is_default=true).
-2. Review with the person. Ask only about unclear items; pass asked=true on the next call so \
-questions are counted. Use edit_lines for several lines (all or none), set_line for one. \
+2. Review with the person. Ask only about unclear items; pass asked=true on the next call. Use edit_lines for several lines (all or none), set_line for one. \
 state=dropped removes a line (paused until the shop's next order); state=unavailable keeps it \
 for next time. add_line adds anything else; needed_amount is what they want, e.g. 12 cans.
 3. Fill the basket in the browser. Lines hold what is needed, not the pack: choose the pack on \
@@ -292,7 +312,7 @@ record_approval with that total; never approve for them. Any change cancels appr
 5. The person places the order. Then submit_order with the order number, delivery date, \
 delivery_p, discount_p, the same total_p and a unique idempotency-key.
 6. abandon_order if they give up. To change a submitted, unfinalised order: reopen_order, \
-edit, approve again, submit_order.
+edit, approve again, submit_order. Wrong sizes on any saved order: correct_purchase_lines.
 
 After delivery: get_history state=placed lists orders without final prices; read the order \
 page, then finalise_order, marking price_changed, substituted or missing lines. In-person \
@@ -411,6 +431,12 @@ def create_app(
     @app.post(f"{r}/sessions/{{sid}}/abandon", dependencies=guard)
     def abandon(sid: int, conn=Depends(conn_dep)):
         return sessions.abandon(conn, sid)
+
+    @app.patch(f"{r}/purchases/{{pid}}/lines", dependencies=guard)
+    def correct_lines(pid: int, body: CorrectLines, conn=Depends(conn_dep)):
+        return purchases.correct_lines(
+            conn, pid, [e.model_dump(exclude_none=True) for e in body.edits], today()
+        )
 
     @app.post(f"{r}/purchases/{{pid}}/reopen", status_code=201, dependencies=guard)
     def reopen(pid: int, conn=Depends(conn_dep)):
