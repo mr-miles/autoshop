@@ -5,6 +5,12 @@ description = "Household shopping suggestions and order history (Home Assistant 
 requires-python = ">=3.12"
 dependencies = ["fastapi", "uvicorn", "openpyxl"]
 
+[project.optional-dependencies]
+connector = [
+    "httpx>=0.29.0",
+    "mcp>=2.4.1",
+]
+
 [dependency-groups]
 dev = ["pytest", "httpx", "ruff"]
 

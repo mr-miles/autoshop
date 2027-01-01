@@ -325,7 +325,7 @@ Purchases before a shop’s `history_from` date are left out. It is set to the d
 
 ### Confidence
 
-The spread is the median distance of the gaps from the chosen figure, divided by that figure.
+The spread is the weighted median distance of the gaps from the chosen figure (using the same weights as the frequency), divided by that figure.
 
 | Confidence | Gaps needed | Spread |
 | --- | --- | --- |
