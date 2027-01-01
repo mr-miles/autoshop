@@ -193,7 +193,7 @@ def load(conn, path, today=None, app_start=None):
                 ).fetchone()[0]
                 conn.execute(
                     "INSERT INTO purchase_line(purchase_id,item_id,product_id,name_as_sold,quantity,"
-                    "base_amount,unit_count,checkout_price_p,final_price_p) VALUES (?,?,?,?,?,?,?,?,?)",
+                    "base_amount,units_per_pack,checkout_price_p,final_price_p) VALUES (?,?,?,?,?,?,?,?,?)",
                     (
                         pid,
                         item_id,
@@ -201,7 +201,7 @@ def load(conn, path, today=None, app_start=None):
                         ln["name"],
                         ln["qty"],
                         ln["qty"] * base if base else None,
-                        ln["qty"],
+                        1,
                         ln["price"],
                         ln["price"],
                     ),

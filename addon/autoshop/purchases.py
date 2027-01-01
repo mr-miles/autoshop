@@ -37,9 +37,8 @@ def list_purchases(conn, shop=None, item=None, state=None, limit=100, after=0):
     return {"purchases": rows[:limit], "next": nxt}
 
 
-def _units(conn, ln):
-    """Individual units on a line: packs x units per pack, or just the packs if not known."""
-    q = ln.get("quantity", 1)
+def _per_pack(conn, ln):
+    """Units in each pack, taken from the product when the line does not say (1 if unknown)."""
     r = (
         conn.execute(
             "SELECT units_per_pack FROM product WHERE id=?", (ln["product_id"],)
@@ -47,7 +46,7 @@ def _units(conn, ln):
         if ln.get("product_id")
         else None
     )
-    return q * (r[0] if r else 1)
+    return r[0] if r else 1
 
 
 def line_total(lines):
@@ -112,7 +111,7 @@ def record(
                 base = ln.get("quantity", 1)
             conn.execute(
                 "INSERT INTO purchase_line(purchase_id,item_id,product_id,name_as_sold,quantity,"
-                "base_amount,unit_count,checkout_price_p,final_price_p) VALUES (?,?,?,?,?,?,?,?,?)",
+                "base_amount,units_per_pack,checkout_price_p,final_price_p) VALUES (?,?,?,?,?,?,?,?,?)",
                 (
                     pid,
                     item_id,
@@ -120,7 +119,7 @@ def record(
                     ln["name_as_sold"],
                     ln.get("quantity", 1),
                     base,
-                    ln.get("unit_count") or _units(conn, ln),
+                    ln.get("units_per_pack") or _per_pack(conn, ln),
                     ln.get("price_p"),
                     ln.get("price_p") if source != "order" else None,
                 ),
@@ -241,7 +240,7 @@ def finalise(conn, pid, *, total_p, lines=(), receipt_id=None, today=None, actor
             item_id = orig["item_id"] if orig else rep.get("item_id")
             conn.execute(
                 "INSERT INTO purchase_line(purchase_id,item_id,product_id,name_as_sold,quantity,"
-                "base_amount,unit_count,final_price_p,result,replaces_line_id) "
+                "base_amount,units_per_pack,final_price_p,result,replaces_line_id) "
                 "VALUES (?,?,?,?,?,?,?,?,?,?)",
                 (
                     pid,
@@ -250,7 +249,7 @@ def finalise(conn, pid, *, total_p, lines=(), receipt_id=None, today=None, actor
                     rep["name_as_sold"],
                     rep.get("quantity", 1),
                     rep.get("base_amount", rep.get("quantity", 1)),
-                    rep.get("unit_count") or _units(conn, rep),
+                    rep.get("units_per_pack") or _per_pack(conn, rep),
                     rep.get("final_price_p"),
                     "added",
                     orig["id"] if orig else None,

@@ -23,8 +23,8 @@ def _v2(conn):
         "ALTER TABLE product ADD COLUMN unit_size REAL",
         "ALTER TABLE product ADD COLUMN pack_unit TEXT",
         "ALTER TABLE product ADD COLUMN units_per_pack REAL NOT NULL DEFAULT 1",
-        "ALTER TABLE purchase_line ADD COLUMN unit_count REAL",
-        "UPDATE purchase_line SET unit_count = quantity",
+        "ALTER TABLE purchase_line ADD COLUMN units_per_pack REAL",
+        "UPDATE purchase_line SET units_per_pack = 1",
     ):
         conn.execute(stmt)
     p = conn.execute(

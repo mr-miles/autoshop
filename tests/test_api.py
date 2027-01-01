@@ -228,7 +228,7 @@ def test_multipack_sizes_units_and_mismatch(client):
         json={"product_id": p["id"], "quantity": 2, "price_p": 500},
     ).json()
     line = v["lines"][-1]
-    assert (line["quantity"], line["unit_count"], line["pack"]) == (2, 12, "6 x 330 ml")
+    assert (line["quantity"], line["units_per_pack"], line["pack"]) == (2, 6, "6 x 330 ml")
     client.post(f"/api/v1/sessions/{sid}/approve", headers=H, json={"person_id": 1, "total_p": 500})
     r = client.post(
         f"/api/v1/sessions/{sid}/submit",
@@ -236,4 +236,4 @@ def test_multipack_sizes_units_and_mismatch(client):
         json={"shop_order_no": "Z1", "bought_on": "2027-01-05", "total_p": 500},
     ).json()
     pl = client.get(f"/api/v1/purchases/{r['purchase_id']}", headers=H).json()["lines"][0]
-    assert (pl["quantity"], pl["unit_count"], pl["base_amount"]) == (2, 12, 3960)
+    assert (pl["quantity"], pl["units_per_pack"], pl["base_amount"]) == (2, 6, 3960)

@@ -120,7 +120,7 @@ class PurchaseLine(BaseModel):
     product_id: int | None = None
     quantity: float = 1
     base_amount: float | None = None
-    unit_count: float | None = None
+    units_per_pack: float | None = None
     price_p: int | None = None
 
 

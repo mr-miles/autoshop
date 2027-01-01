@@ -270,7 +270,7 @@ CREATE TABLE purchase_line (
   name_as_sold TEXT NOT NULL,
   quantity REAL NOT NULL,
   base_amount REAL,                    -- total bought in base units, if known
-  unit_count REAL,                     -- individual units bought: quantity x units_per_pack
+  units_per_pack REAL,                 -- units in each pack when bought (6 for a 6-pack); units bought = quantity x this
   checkout_price_p INTEGER,            -- line price at checkout
   final_price_p INTEGER,               -- line price charged
   result TEXT NOT NULL DEFAULT 'as_ordered' CHECK (result IN

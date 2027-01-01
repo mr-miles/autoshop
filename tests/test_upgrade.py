@@ -83,7 +83,7 @@ def v1_database(path, order32_state="placed"):
         )
     for col in ("unit_size", "pack_unit", "units_per_pack"):
         c.execute(f"ALTER TABLE product DROP COLUMN {col}")
-    c.execute("ALTER TABLE purchase_line DROP COLUMN unit_count")
+    c.execute("ALTER TABLE purchase_line DROP COLUMN units_per_pack")
     c.execute("UPDATE setting SET value='1' WHERE key='schema_version'")
     c.commit()
     c.close()
@@ -95,7 +95,7 @@ def test_v2_adds_pack_sizes_and_removes_the_wrongly_placed_order_32(tmp_path):
     assert db.migrate(p) is True
     c = db.connect(p)
     assert c.execute("SELECT units_per_pack, pack_unit FROM product").fetchone()[:] == (1, None)
-    assert c.execute("SELECT unit_count FROM purchase_line LIMIT 1").fetchone()[0] == 3
+    assert c.execute("SELECT units_per_pack FROM purchase_line LIMIT 1").fetchone()[0] == 1
     assert c.execute("SELECT count(*) FROM purchase").fetchone()[0] == 31
     assert c.execute("SELECT count(*) FROM purchase WHERE id=32").fetchone()[0] == 0
     assert c.execute("SELECT count(*) FROM purchase_line WHERE purchase_id=32").fetchone()[0] == 0

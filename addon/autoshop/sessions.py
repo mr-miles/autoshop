@@ -76,7 +76,7 @@ def view(conn, session_id):
                 "product_id": ln["product_id"],
                 "name": prod["name"] if prod else None,
                 "quantity": ln["quantity"],
-                "unit_count": ln["quantity"] * prod["units_per_pack"] if prod else None,
+                "units_per_pack": prod["units_per_pack"] if prod else None,
                 "pack": _pack_text(prod),
                 "price_p": ln["price_p"],
                 "last_price_p": last_p,
@@ -547,7 +547,7 @@ def submit(
             base = ln["quantity"] * prod["base_amount"] if prod["base_amount"] else ln["quantity"]
             conn.execute(
                 "INSERT INTO purchase_line(purchase_id,item_id,product_id,name_as_sold,quantity,"
-                "base_amount,unit_count,checkout_price_p) VALUES (?,?,?,?,?,?,?,?)",
+                "base_amount,units_per_pack,checkout_price_p) VALUES (?,?,?,?,?,?,?,?)",
                 (
                     pid,
                     ln["item_id"],
@@ -555,7 +555,7 @@ def submit(
                     prod["name"],
                     ln["quantity"],
                     base,
-                    ln["quantity"] * prod["units_per_pack"],
+                    prod["units_per_pack"],
                     ln["price_p"],
                 ),
             )
