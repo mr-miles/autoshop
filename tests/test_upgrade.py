@@ -29,12 +29,12 @@ def test_new_database_is_at_current_version(tmp_path):
 def test_successful_upgrade_keeps_a_copy(tmp_path):
     p = str(tmp_path / "a.db")
     make(p)
-    steps = {3: "ALTER TABLE person ADD COLUMN nick TEXT;\nUPDATE person SET nick='M'"}
-    assert db.migrate(p, target=3, migrations=steps) is True
+    steps = {4: "ALTER TABLE person ADD COLUMN nick TEXT;\nUPDATE person SET nick='M'"}
+    assert db.migrate(p, target=4, migrations=steps) is True
     c = db.connect(p)
-    assert db.schema_version(c) == 3
+    assert db.schema_version(c) == 4
     assert c.execute("SELECT nick FROM person").fetchone()[0] == "M"
-    assert names(p + ".before-v2") == ["Miles"]
+    assert names(p + ".before-v3") == ["Miles"]
 
 
 def test_failed_upgrade_restores_earlier_data(tmp_path):  # QUAL-6
@@ -46,9 +46,9 @@ def test_failed_upgrade_restores_earlier_data(tmp_path):  # QUAL-6
         conn.execute("ALTER TABLE nothing ADD COLUMN x")  # fails after the delete
 
     with pytest.raises(db.MigrationError):
-        db.migrate(p, target=3, migrations={3: bad})
+        db.migrate(p, target=4, migrations={4: bad})
     assert names(p) == ["Miles"]
-    assert db.schema_version(db.connect(p)) == 2
+    assert db.schema_version(db.connect(p)) == 3
     db.connect(p).execute("SELECT 1 FROM shop").fetchone()  # and the database still opens
 
 
@@ -118,3 +118,48 @@ def test_v2_leaves_order_32_alone_if_it_is_not_an_unplaced_import(tmp_path):
     v1_database(p, order32_state="final")
     db.migrate(p)
     assert db.connect(p).execute("SELECT count(*) FROM purchase").fetchone()[0] == 32
+
+
+def v2_database(path, source="receipt", state="final"):
+    """Version 2 as it stands on the Green: order 32 saved through record_purchase."""
+    c = db.connect(path)
+    shop = c.execute("SELECT id FROM shop").fetchone()[0]
+    c.execute("INSERT INTO item(id,name,base_unit) VALUES (1,'eggs','each')")
+    c.execute("INSERT INTO product(id,shop_id,name) VALUES (1,?, 'Eggs 12')", (shop,))
+    for n in range(1, 34):
+        st, src = (state, source) if n == 32 else ("final", "import")
+        c.execute(
+            "INSERT INTO purchase(id,shop_id,source,shop_order_no,bought_on,state)"
+            " VALUES (?,?,?,?,?,?)",
+            (n, shop, src, f"N{n}", f"2026-{(n - 1) // 4 + 1:02d}-{(n - 1) % 4 * 7 + 1:02d}", st),
+        )
+        c.execute(
+            "INSERT INTO purchase_line(purchase_id,item_id,product_id,name_as_sold,quantity,"
+            "base_amount) VALUES (?,1,1,'Eggs 12',1,?)",
+            (n, 1 if n == 32 else 12),  # order 32 saved 12 eggs as 1
+        )
+    c.execute("UPDATE setting SET value='2' WHERE key='schema_version'")
+    c.commit()
+    c.close()
+
+
+def test_v3_removes_the_wrongly_saved_order_32_only(tmp_path):
+    p = str(tmp_path / "v2.db")
+    v2_database(p)
+    assert db.migrate(p) is True
+    c = db.connect(p)
+    ids = [r[0] for r in c.execute("SELECT id FROM purchase ORDER BY id")]
+    assert 32 not in ids and len(ids) == 32 and 33 in ids
+    assert c.execute("SELECT count(*) FROM purchase_line WHERE purchase_id=32").fetchone()[0] == 0
+    note = c.execute("SELECT before_json FROM change_log WHERE kind='deleted'").fetchone()[0]
+    assert "N32" in note
+    kept = sqlite3.connect(p + ".before-v2")  # the copy still has it
+    assert kept.execute("SELECT count(*) FROM purchase WHERE id=32").fetchone()[0] == 1
+    assert db.migrate(p) is False  # runs once
+
+
+def test_v3_leaves_a_different_order_32_alone(tmp_path):
+    p = str(tmp_path / "v2.db")
+    v2_database(p, source="order", state="placed")
+    db.migrate(p)
+    assert db.connect(p).execute("SELECT count(*) FROM purchase WHERE id=32").fetchone()[0] == 1

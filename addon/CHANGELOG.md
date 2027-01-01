@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.9
+- One-off database upgrade (schema version 3): deletes order 32, which was saved with record_purchase and no pack sizes, so that it can be recorded again correctly. It is deleted only if it is a receipt-sourced, final order with id 32. Frequencies that had counted it are recalculated. The copy kept before the upgrade (autoshop.db.before-v2) still holds it.
+
 ## 0.1.8
 - Fix: a line with no pack was silently given its product's old imported size, often 1, so 12 eggs were saved as 1 egg and 1 kg as 1 g, and due dates came out wrong. The product's size is no longer used: a line must state its own pack (or start from how it was last bought) before it can be approved.
 - Approval is refused with amount_check when a line buys under half or over twice its needed_amount. Fix the pack, or send confirm_amounts=true if it is right.

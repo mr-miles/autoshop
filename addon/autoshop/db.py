@@ -8,17 +8,13 @@ import sqlite3
 from datetime import UTC, datetime
 
 SCHEMA = os.path.join(os.path.dirname(__file__), "schema.sql")
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 
 # version -> SQL or callable(conn) that upgrades a database from (version - 1) to version
 def _v2(conn):
     """Pack sizes recorded on lines, and what is needed in base units. Also removes order 32, which the first import
     recorded as placed although it never was: it was dated in the future."""
-    from datetime import date
-
-    from . import suggestions
-
     for stmt in (
         "ALTER TABLE purchase_line ADD COLUMN unit_size REAL",
         "ALTER TABLE purchase_line ADD COLUMN pack_unit TEXT",
@@ -30,8 +26,24 @@ def _v2(conn):
         "ALTER TABLE suggestion ADD COLUMN needed_amount REAL",
     ):
         conn.execute(stmt)
+    _delete_order_32(conn, "import", "placed")
+
+
+def _v3(conn):
+    """One-off: order 32 was saved through record_purchase with pack sizes missing, so 1 kg was
+    counted as 1 g and due dates were wrong. It is removed so that it can be recorded again with
+    the right sizes. The copy kept before the upgrade still holds it."""
+    _delete_order_32(conn, "receipt", "final")
+
+
+def _delete_order_32(conn, source, state):
+    """Delete purchase 32 only if it is the wrong one (source and state match), then recalculate."""
+    from datetime import date
+
+    from . import suggestions
+
     p = conn.execute(
-        "SELECT * FROM purchase WHERE id=32 AND source='import' AND state='placed'"
+        "SELECT * FROM purchase WHERE id=32 AND source=? AND state=?", (source, state)
     ).fetchone()
     if not p:  # a different database, or already done
         return
@@ -56,7 +68,13 @@ def _v2(conn):
         kind="deleted",
         record_type="purchase",
         record_id=32,
-        before={"state": "placed", "source": "import", "bought_on": p["bought_on"], "lines": lines},
+        before={
+            "state": state,
+            "source": source,
+            "shop_order_no": p["shop_order_no"],
+            "bought_on": p["bought_on"],
+            "lines": lines,
+        },
     )
     today = date.today()
     for item_id in items:  # frequencies had counted its lines
@@ -64,7 +82,7 @@ def _v2(conn):
     suggestions.refresh(conn, today)
 
 
-MIGRATIONS: dict = {2: _v2}
+MIGRATIONS: dict = {2: _v2, 3: _v3}
 
 SHOPS = [
     ("Sainsbury's", "online"),
