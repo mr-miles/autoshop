@@ -29,12 +29,12 @@ def test_new_database_is_at_current_version(tmp_path):
 def test_successful_upgrade_keeps_a_copy(tmp_path):
     p = str(tmp_path / "a.db")
     make(p)
-    steps = {5: "ALTER TABLE person ADD COLUMN nick TEXT;\nUPDATE person SET nick='M'"}
-    assert db.migrate(p, target=5, migrations=steps) is True
+    steps = {6: "ALTER TABLE person ADD COLUMN nick TEXT;\nUPDATE person SET nick='M'"}
+    assert db.migrate(p, target=6, migrations=steps) is True
     c = db.connect(p)
-    assert db.schema_version(c) == 5
+    assert db.schema_version(c) == 6
     assert c.execute("SELECT nick FROM person").fetchone()[0] == "M"
-    assert names(p + ".before-v4") == ["Miles"]
+    assert names(p + ".before-v5") == ["Miles"]
 
 
 def test_failed_upgrade_restores_earlier_data(tmp_path):  # QUAL-6
@@ -46,9 +46,9 @@ def test_failed_upgrade_restores_earlier_data(tmp_path):  # QUAL-6
         conn.execute("ALTER TABLE nothing ADD COLUMN x")  # fails after the delete
 
     with pytest.raises(db.MigrationError):
-        db.migrate(p, target=5, migrations={5: bad})
+        db.migrate(p, target=6, migrations={6: bad})
     assert names(p) == ["Miles"]
-    assert db.schema_version(db.connect(p)) == 4
+    assert db.schema_version(db.connect(p)) == 5
     db.connect(p).execute("SELECT 1 FROM shop").fetchone()  # and the database still opens
 
 
@@ -161,7 +161,7 @@ def test_v3_removes_the_wrongly_saved_order_32_only(tmp_path):
 def test_v3_leaves_a_different_order_32_alone(tmp_path):
     p = str(tmp_path / "v2.db")
     v2_database(p, source="order", state="placed")
-    db.migrate(p)
+    db.migrate(p, target=3)
     assert db.connect(p).execute("SELECT count(*) FROM purchase WHERE id=32").fetchone()[0] == 1
 
 
@@ -195,7 +195,7 @@ def test_v4_sets_order_32_back_to_placed_so_it_can_be_finalised_or_reopened(tmp_
 
     p = str(tmp_path / "v3.db")
     v3_database(p)
-    assert db.migrate(p) is True
+    assert db.migrate(p, target=4) is True
     c = db.connect(p)
     row = c.execute("SELECT * FROM purchase WHERE id=32").fetchone()
     assert (row["state"], row["source"], row["final_total_p"]) == ("placed", "order", None)
@@ -218,7 +218,7 @@ def test_v4_reopen_works_on_the_restored_order(tmp_path):
 
     p = str(tmp_path / "v3.db")
     v3_database(p)
-    db.migrate(p)
+    db.migrate(p, target=4)
     c = db.connect(p)
     assert sessions.reopen(c, 32)["amends_purchase_id"] == 32
 
@@ -226,6 +226,46 @@ def test_v4_reopen_works_on_the_restored_order(tmp_path):
 def test_v4_leaves_other_orders_alone(tmp_path):
     p = str(tmp_path / "v3.db")
     v3_database(p, source="order", state="placed")
-    db.migrate(p)
+    db.migrate(p, target=4)
     c = db.connect(p)
     assert c.execute("SELECT final_total_p FROM purchase WHERE id=32").fetchone()[0] == 300
+
+
+def test_v5_deletes_order_32_whether_final_or_already_placed(tmp_path):
+    for n, (source, state) in enumerate((("receipt", "final"), ("order", "placed"))):
+        p = str(tmp_path / f"v4-{n}.db")
+        v3_database(p, source=source, state=state)
+        db.connect(p).execute(
+            "UPDATE setting SET value='4' WHERE key='schema_version'"
+        ).connection.commit()
+        assert db.migrate(p) is True
+        c = db.connect(p)
+        assert c.execute("SELECT count(*) FROM purchase WHERE id=32").fetchone()[0] == 0
+        assert (
+            c.execute("SELECT count(*) FROM purchase_line WHERE purchase_id=32").fetchone()[0] == 0
+        )
+        assert c.execute("SELECT count(*) FROM purchase WHERE id=31").fetchone()[0] == 1
+        assert (
+            sqlite3.connect(p + ".before-v4")
+            .execute("SELECT count(*) FROM purchase WHERE id=32")
+            .fetchone()[0]
+            == 1
+        )
+
+
+def test_v5_keeps_an_order_32_made_through_a_session(tmp_path):
+    p = str(tmp_path / "v4.db")
+    v3_database(p, source="order", state="placed")
+    c = db.connect(p)
+    shop = c.execute("SELECT shop_id FROM purchase WHERE id=32").fetchone()[0]
+    c.execute(
+        "INSERT INTO order_session(id,shop_id,state,started_at,draft_json)"
+        " VALUES (1,?,'submitted','2027-01-01','{}')",
+        (shop,),
+    )
+    c.execute("UPDATE purchase SET session_id=1 WHERE id=32")
+    c.execute("UPDATE setting SET value='4' WHERE key='schema_version'")
+    c.commit()
+    c.close()
+    db.migrate(p)
+    assert db.connect(p).execute("SELECT count(*) FROM purchase WHERE id=32").fetchone()[0] == 1

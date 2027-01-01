@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.11
+- One-off database upgrade (schema version 5): deletes order 32, the copy that was saved without an order session (receipt-sourced and final, or already set back to placed), so that it can be made again properly through start_order and submit_order. It is deleted only if it has no session. Frequencies that had counted it are recalculated, and the items become due for suggestion again. The copy kept before the upgrade (autoshop.db.before-v4) still holds it.
 - record_purchase can no longer be used by Claude: POST /api/v1/purchases needs the optional integration_key (a person's key), which opens nothing else, and it is no longer a tool. Without an integration_key nobody can use it. Online orders go through start_order and submit_order.
 - Items now show `paused` and `overdue` (past due and not paused), so a paused item no longer looks overdue.
 

@@ -8,7 +8,7 @@ import sqlite3
 from datetime import UTC, datetime
 
 SCHEMA = os.path.join(os.path.dirname(__file__), "schema.sql")
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 
 # version -> SQL or callable(conn) that upgrades a database from (version - 1) to version
@@ -26,14 +26,14 @@ def _v2(conn):
         "ALTER TABLE suggestion ADD COLUMN needed_amount REAL",
     ):
         conn.execute(stmt)
-    _delete_order_32(conn, "import", "placed")
+    _delete_order_32(conn, [("import", "placed")])
 
 
 def _v3(conn):
     """One-off: order 32 was saved through record_purchase with pack sizes missing, so 1 kg was
     counted as 1 g and due dates were wrong. It is removed so that it can be recorded again with
     the right sizes. The copy kept before the upgrade still holds it."""
-    _delete_order_32(conn, "receipt", "final")
+    _delete_order_32(conn, [("receipt", "final")])
 
 
 def _v4(conn):
@@ -64,16 +64,22 @@ def _v4(conn):
     )
 
 
-def _delete_order_32(conn, source, state):
-    """Delete purchase 32 only if it is the wrong one (source and state match), then recalculate."""
+def _v5(conn):
+    """One-off: order 32 is to be made again through an order session, so that what was suggested,
+    removed and ordered is recorded properly. Remove the copy that was saved without a session,
+    whether it is still final (from record_purchase) or already set back to placed."""
+    _delete_order_32(conn, [("receipt", "final"), ("order", "placed")])
+
+
+def _delete_order_32(conn, kinds):
+    """Delete purchase 32 only if it is the wrong one, then recalculate. The wrong one has no
+    session and one of the given (source, state) pairs."""
     from datetime import date
 
     from . import suggestions
 
-    p = conn.execute(
-        "SELECT * FROM purchase WHERE id=32 AND source=? AND state=?", (source, state)
-    ).fetchone()
-    if not p:  # a different database, or already done
+    p = conn.execute("SELECT * FROM purchase WHERE id=32 AND session_id IS NULL").fetchone()
+    if not p or (p["source"], p["state"]) not in kinds:  # a different database, or already done
         return
     items = [
         r[0]
@@ -97,8 +103,8 @@ def _delete_order_32(conn, source, state):
         record_type="purchase",
         record_id=32,
         before={
-            "state": state,
-            "source": source,
+            "state": p["state"],
+            "source": p["source"],
             "shop_order_no": p["shop_order_no"],
             "bought_on": p["bought_on"],
             "lines": lines,
@@ -110,7 +116,7 @@ def _delete_order_32(conn, source, state):
     suggestions.refresh(conn, today)
 
 
-MIGRATIONS: dict = {2: _v2, 3: _v3, 4: _v4}
+MIGRATIONS: dict = {2: _v2, 3: _v3, 4: _v4, 5: _v5}
 
 SHOPS = [
     ("Sainsbury's", "online"),
