@@ -14,7 +14,7 @@ from pydantic import BaseModel
 from . import catalog, db, importer, purchases, sessions, suggestions
 from .db import ApiError
 
-VERSION = "0.1.0"
+VERSION = "0.1.1"
 MIN_KEY_LEN = 32
 
 
