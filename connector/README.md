@@ -12,23 +12,25 @@ the spec).
 
 1. **Download** `api-mcp_v1.15.0_windows_amd64.exe` and `SHA256SUMS` from
    https://github.com/rosaldo/api-mcp/releases/tag/v1.15.0 and save the `.exe` as
-   `C:\tools\api-mcp.exe`.
+   `C:\Users\<you>\AppData\Local\Programs\api-mcp\api-mcp.exe` (create the folder; no admin
+   needed). Claude desktop has no default tool folder: it runs exactly the path you give it in step 4.
 2. **Check it** in PowerShell. The result must be exactly this line:
    ```
-   (Get-FileHash C:\tools\api-mcp.exe -Algorithm SHA256).Hash.ToLower()
+   (Get-FileHash "$env:LOCALAPPDATA\Programs\api-mcp\api-mcp.exe" -Algorithm SHA256).Hash.ToLower()
    3d25c24ebcc9a9cd99991692ba9332ed5012476d58ffc9c92fa55285a3e3da59
    ```
 3. **Find the Green's IP address** (for example `192.168.1.50`); `homeassistant.local` often does
    not resolve on Windows. Open `http://<address>:8100/api/v1/health` in a browser. It should show
    the version.
-4. **Register it.** In Claude desktop: Settings, Developer, Edit Config
+4. **Register it.** Use your real user name in the path, with doubled backslashes (JSON does not
+   expand `%LOCALAPPDATA%`). In Claude desktop: Settings, Developer, Edit Config
    (`%APPDATA%\Claude\claude_desktop_config.json`). Add:
 
 ```json
 {
   "mcpServers": {
     "autoshop": {
-      "command": "C:\\tools\\api-mcp.exe",
+      "command": "C:\\Users\\<you>\\AppData\\Local\\Programs\\api-mcp\\api-mcp.exe",
       "args": [
         "--spec", "http://192.168.1.50:8100/api/v1/openapi.json",
         "--spec-header", "Authorization=env:AUTOSHOP_SPEC_AUTH",
