@@ -8,7 +8,7 @@ import sqlite3
 from datetime import UTC, datetime
 
 SCHEMA = os.path.join(os.path.dirname(__file__), "schema.sql")
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 
 # version -> SQL or callable(conn) that upgrades a database from (version - 1) to version
@@ -34,6 +34,34 @@ def _v3(conn):
     counted as 1 g and due dates were wrong. It is removed so that it can be recorded again with
     the right sizes. The copy kept before the upgrade still holds it."""
     _delete_order_32(conn, "receipt", "final")
+
+
+def _v4(conn):
+    """One-off: order 32 was recorded again with the right sizes, but through record_purchase, so
+    it is final and cannot take a missing item or a price change. Set it back to a placed order.
+    Its lines and sizes are left exactly as they are."""
+    p = conn.execute(
+        "SELECT * FROM purchase WHERE id=32 AND source='receipt' AND state='final'"
+    ).fetchone()
+    if not p:  # a different database, or already done
+        return
+    conn.execute(
+        "UPDATE purchase SET state='placed', source='order', final_total_p=NULL, "
+        "version=version+1 WHERE id=32"
+    )
+    conn.execute(
+        "UPDATE purchase_line SET final_price_p=NULL, result='as_ordered' WHERE purchase_id=32"
+    )
+    log(
+        conn,
+        actor="rules",
+        phase="history",
+        kind="reopened",
+        record_type="purchase",
+        record_id=32,
+        before={"state": "final", "source": "receipt"},
+        after={"state": "placed", "source": "order"},
+    )
 
 
 def _delete_order_32(conn, source, state):
@@ -82,7 +110,7 @@ def _delete_order_32(conn, source, state):
     suggestions.refresh(conn, today)
 
 
-MIGRATIONS: dict = {2: _v2, 3: _v3}
+MIGRATIONS: dict = {2: _v2, 3: _v3, 4: _v4}
 
 SHOPS = [
     ("Sainsbury's", "online"),

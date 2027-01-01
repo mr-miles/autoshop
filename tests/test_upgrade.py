@@ -29,12 +29,12 @@ def test_new_database_is_at_current_version(tmp_path):
 def test_successful_upgrade_keeps_a_copy(tmp_path):
     p = str(tmp_path / "a.db")
     make(p)
-    steps = {4: "ALTER TABLE person ADD COLUMN nick TEXT;\nUPDATE person SET nick='M'"}
-    assert db.migrate(p, target=4, migrations=steps) is True
+    steps = {5: "ALTER TABLE person ADD COLUMN nick TEXT;\nUPDATE person SET nick='M'"}
+    assert db.migrate(p, target=5, migrations=steps) is True
     c = db.connect(p)
-    assert db.schema_version(c) == 4
+    assert db.schema_version(c) == 5
     assert c.execute("SELECT nick FROM person").fetchone()[0] == "M"
-    assert names(p + ".before-v3") == ["Miles"]
+    assert names(p + ".before-v4") == ["Miles"]
 
 
 def test_failed_upgrade_restores_earlier_data(tmp_path):  # QUAL-6
@@ -46,9 +46,9 @@ def test_failed_upgrade_restores_earlier_data(tmp_path):  # QUAL-6
         conn.execute("ALTER TABLE nothing ADD COLUMN x")  # fails after the delete
 
     with pytest.raises(db.MigrationError):
-        db.migrate(p, target=4, migrations={4: bad})
+        db.migrate(p, target=5, migrations={5: bad})
     assert names(p) == ["Miles"]
-    assert db.schema_version(db.connect(p)) == 3
+    assert db.schema_version(db.connect(p)) == 4
     db.connect(p).execute("SELECT 1 FROM shop").fetchone()  # and the database still opens
 
 
@@ -163,3 +163,69 @@ def test_v3_leaves_a_different_order_32_alone(tmp_path):
     v2_database(p, source="order", state="placed")
     db.migrate(p)
     assert db.connect(p).execute("SELECT count(*) FROM purchase WHERE id=32").fetchone()[0] == 1
+
+
+def v3_database(path, source="receipt", state="final"):
+    c = db.connect(path)
+    shop = c.execute("SELECT id FROM shop").fetchone()[0]
+    c.execute("INSERT INTO item(id,name,base_unit) VALUES (1,'eggs','each')")
+    c.execute("INSERT INTO product(id,shop_id,name) VALUES (1,?, 'Eggs 12')", (shop,))
+    for n in (31, 32):
+        st, src = (state, source) if n == 32 else ("final", "import")
+        c.execute(
+            "INSERT INTO purchase(id,shop_id,source,shop_order_no,bought_on,state,delivery_p,"
+            "checkout_total_p,final_total_p) VALUES (?,?,?,?,?,?,0,300,300)",
+            (n, shop, src, f"N{n}", "2027-01-0" + str(n - 29), st),
+        )
+        c.execute(
+            "INSERT INTO purchase_line(purchase_id,item_id,product_id,name_as_sold,quantity,"
+            "base_amount,unit_size,pack_unit,units_per_pack,checkout_price_p,final_price_p)"
+            " VALUES (?,1,1,'Eggs 12',1,12,1,'each',12,300,300)",
+            (n,),
+        )
+    c.execute("UPDATE setting SET value='3' WHERE key='schema_version'")
+    c.commit()
+    c.close()
+
+
+def test_v4_sets_order_32_back_to_placed_so_it_can_be_finalised_or_reopened(tmp_path):
+    from datetime import date
+
+    from autoshop import purchases
+
+    p = str(tmp_path / "v3.db")
+    v3_database(p)
+    assert db.migrate(p) is True
+    c = db.connect(p)
+    row = c.execute("SELECT * FROM purchase WHERE id=32").fetchone()
+    assert (row["state"], row["source"], row["final_total_p"]) == ("placed", "order", None)
+    line = c.execute("SELECT * FROM purchase_line WHERE purchase_id=32").fetchone()
+    assert (line["base_amount"], line["units_per_pack"], line["final_price_p"]) == (12, 12, None)
+    assert c.execute("SELECT state FROM purchase WHERE id=31").fetchone()[0] == "final"
+    # an item that did not arrive can now be recorded
+    done = purchases.finalise(
+        c,
+        32,
+        total_p=0,
+        lines=[{"line_id": line["id"], "result": "missing"}],
+        today=date(2027, 1, 5),
+    )
+    assert done["state"] == "final" and done["lines"][0]["result"] == "missing"
+
+
+def test_v4_reopen_works_on_the_restored_order(tmp_path):
+    from autoshop import sessions
+
+    p = str(tmp_path / "v3.db")
+    v3_database(p)
+    db.migrate(p)
+    c = db.connect(p)
+    assert sessions.reopen(c, 32)["amends_purchase_id"] == 32
+
+
+def test_v4_leaves_other_orders_alone(tmp_path):
+    p = str(tmp_path / "v3.db")
+    v3_database(p, source="order", state="placed")
+    db.migrate(p)
+    c = db.connect(p)
+    assert c.execute("SELECT final_total_p FROM purchase WHERE id=32").fetchone()[0] == 300
