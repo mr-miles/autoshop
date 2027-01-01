@@ -117,6 +117,96 @@ class Finalise(BaseModel):
     receipt_id: int | None = None
 
 
+# Tool names and descriptions, used as the OpenAPI operationId, summary and description so that
+# any OpenAPI-to-MCP bridge presents Claude with the same tools as connector/server.py.
+TOOLS = {
+    "health": (
+        "get_health",
+        "Check the add-on is running",
+        "Returns status and version. Needs no key.",
+    ),
+    "shops": ("get_shops", "Read the shops", "Read the shops and their settings."),
+    "start_session": (
+        "start_order",
+        "Start an order for one shop",
+        "Start an order session for one shop. Returns that shop's suggested lines, "
+        "and any items that are due but have no product at the shop.",
+    ),
+    "get_session": ("get_order", "Read an order session", "Lines, basket total, warnings."),
+    "get_draft": (
+        "get_order_draft",
+        "Read the lists as they were at the start",
+        "Both lists as they were when the session started.",
+    ),
+    "add_line": (
+        "add_line",
+        "Add a product not on the list",
+        "Add a product that was on neither list. price_p is pence. "
+        "Set asked=true when a person was asked a question about it.",
+    ),
+    "patch_line": (
+        "set_line",
+        "Change a session line",
+        "Change a line's product, quantity, price_p (pence) or state: ready, in_basket, "
+        "unavailable or dropped (dropped means removed). Any change cancels approval.",
+    ),
+    "approve": (
+        "record_approval",
+        "Record a person's approval",
+        "Record that a person approved the items and total_p (pence) in the chat. "
+        "The total must equal the basket total.",
+    ),
+    "submit": (
+        "submit_order",
+        "Record the order as placed",
+        "Only after approval. total_p includes delivery_p and less discount_p and must match "
+        "the approved total. Send an Idempotency-Key header to make repeats safe.",
+    ),
+    "abandon": (
+        "abandon_order",
+        "Close a session without ordering",
+        "The shop's list is left as it was.",
+    ),
+    "list_purchases": (
+        "get_history",
+        "List purchases",
+        "Filter by shop, item and state. state=placed lists orders with no final prices.",
+    ),
+    "get_purchase": ("get_purchase", "Read one purchase", "A purchase with its lines."),
+    "new_purchase": (
+        "record_purchase",
+        "Record shopping done without a session",
+        "For example a receipt. Lines must add up to total_p or the reply is "
+        "total_mismatch. Send accept_difference=true only after a person accepts the gap.",
+    ),
+    "finalise": (
+        "finalise_order",
+        "Record what arrived and what was charged",
+        "Lines not mentioned were delivered as ordered. A mentioned line has a line_id and "
+        "result: price_changed, substituted (with a replacement) or missing.",
+    ),
+    "items": ("get_items", "Read items", "Items with their frequency and next due date."),
+    "new_item": ("create_item", "Create an item", "base_unit is each, g or ml."),
+    "edit_item": ("change_item", "Change an item", "For example mark it as not a usual."),
+    "item_products": ("get_item_products", "Read an item's products", "Default product first."),
+    "new_product": (
+        "add_product",
+        "Add a product found at a shop",
+        "Include the shop's code if it shows one. Returns the existing product if known.",
+    ),
+    "link_product": (
+        "link_product",
+        "Link a product to an item",
+        "Optionally as the item's default at that shop.",
+    ),
+    "new_frequency": (
+        "set_frequency",
+        "Set an item's frequency",
+        "days_per_unit is how many days one base unit lasts. A reason is required.",
+    ),
+}
+
+
 def create_app(
     db_path: str, claude_key: str | None = None, today: Callable[[], date] = date.today
 ) -> FastAPI:
@@ -125,7 +215,16 @@ def create_app(
         raise ValueError(f"The Claude key must be at least {MIN_KEY_LEN} characters.")
     db.migrate(db_path)  # QUAL-6: back up, upgrade, or restore
     db.connect(db_path).close()  # create the schema once
-    app = FastAPI(title="Autoshop", version=VERSION)
+    app = FastAPI(
+        title="Autoshop",
+        version=VERSION,
+        description="Household shopping suggestions and order history. Prices are in pence. "
+        "Amounts use the item's base unit (each, g or ml). A person must approve an order's "
+        "items and total in the chat before it is submitted.",
+        openapi_url=None,  # served below, behind the key
+        docs_url=None,
+        redoc_url=None,
+    )
 
     @app.exception_handler(ApiError)
     async def _api_error(_: Request, e: ApiError):
@@ -153,6 +252,10 @@ def create_app(
 
     r = "/api/v1"
     guard = [Depends(auth)]
+
+    @app.get(f"{r}/openapi.json", dependencies=guard, include_in_schema=False)
+    def spec():
+        return app.openapi()
 
     @app.get(f"{r}/health")
     def health(conn=Depends(conn_dep)):
@@ -257,7 +360,7 @@ def create_app(
         fid = catalog.set_item_frequency(conn, iid, today=today(), **body.model_dump())
         return {"id": fid, "current": dict(suggestions.current_frequency(conn, iid))}
 
-    @app.post(f"{r}/imports/history", dependencies=guard)
+    @app.post(f"{r}/imports/history", dependencies=guard, include_in_schema=False)
     async def import_history(request: Request, conn=Depends(conn_dep)):
         """Body: the household workbook (.xlsx), sent as raw bytes."""
         data = await request.body()
@@ -268,4 +371,8 @@ def create_app(
             f.flush()
             return importer.load(conn, f.name, today=today())
 
+    for route in app.routes:
+        if route.name in TOOLS:
+            route.operation_id, route.summary = TOOLS[route.name][:2]
+            route.description = TOOLS[route.name][2]
     return app

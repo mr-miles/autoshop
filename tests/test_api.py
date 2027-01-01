@@ -112,3 +112,36 @@ def test_import_over_http(client):
         r = client.post("/api/v1/imports/history", headers=H, content=f.read())
     assert r.status_code == 200 and r.json()["orders_imported"] == 32
     assert client.post("/api/v1/imports/history", headers=H, content=b"").status_code == 400
+
+
+def test_spec_needs_the_key_and_names_every_tool(client):
+    assert client.get("/api/v1/openapi.json").status_code == 401
+    assert client.get("/docs").status_code == 404
+    spec = client.get("/api/v1/openapi.json", headers=H).json()
+    ops = {
+        op["operationId"]: (method, path)
+        for path, item in spec["paths"].items()
+        for method, op in item.items()
+    }
+    assert len(ops) == sum(len(v) for v in spec["paths"].values())  # unique
+    expected = {
+        "start_order",
+        "get_order",
+        "add_line",
+        "set_line",
+        "record_approval",
+        "submit_order",
+        "abandon_order",
+        "get_history",
+        "record_purchase",
+        "finalise_order",
+        "get_items",
+        "add_product",
+        "link_product",
+        "set_frequency",
+    }
+    assert expected <= set(ops)
+    assert "import_history" not in ops and "/api/v1/imports/history" not in spec["paths"]
+    for item in spec["paths"].values():
+        for op in item.values():
+            assert op["summary"] and op["description"]
