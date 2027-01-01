@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.2
+- Serve the API description at /api/v1/openapi.json (with the key), with a named tool per endpoint, for OpenAPI-to-MCP bridges.
+
 ## 0.1.1
 - Publish the image under the bare version tag, which Home Assistant needs to pull it.
 
