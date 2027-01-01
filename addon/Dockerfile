@@ -1,5 +1,6 @@
 # Home Assistant add-on image. The build context is this folder (addon/).
-# The base tag is unverified; check it against https://github.com/home-assistant/docker-base
+# Base tag confirmed to exist on ghcr.io on 2027-01-01. Newer: 3.13-alpine3.24, 3.14-alpine3.24
+# (not tried: the dependencies' wheels on them are unchecked).
 ARG BUILD_FROM=ghcr.io/home-assistant/aarch64-base-python:3.13-alpine3.22
 FROM ${BUILD_FROM}
 
