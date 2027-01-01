@@ -58,8 +58,10 @@ def test_pack_amounts_recorded_in_base_units(c):  # PROD-5
     p = catalog.add_product(c, s, "Raisins 1.25kg", base_amount=1250)["id"]
     catalog.link_product(c, i, p, True)
     sess = sessions.start(c, s, TODAY)
-    ln = sessions.add_line(c, sess["id"], p, quantity=7, price_p=5000)["lines"][0]
-    sessions.approve(c, sess["id"], 1, 5000)
+    ln = sessions.add_line(
+        c, sess["id"], p, quantity=7, price_p=5000, unit_size=1.25, pack_unit="kg"
+    )["lines"][0]
+    sessions.approve(c, sess["id"], 1, 5000, confirm_amounts=True)  # no need was stated
     r = sessions.submit(
         c, sess["id"], shop_order_no="R1", bought_on="2027-01-02", total_p=5000, today=TODAY
     )

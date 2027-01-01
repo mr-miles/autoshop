@@ -81,7 +81,7 @@ def view(conn, session_id):
             if ln["item_id"]
             else []
         )
-        pack_amt = packs.amount(ln, prod)
+        pack_amt = packs.amount(ln)
         lines.append(
             {
                 "id": ln["id"],
@@ -469,7 +469,7 @@ def edit_lines(conn, session_id, edits=(), adds=(), version=None, asked=False, a
     return view(conn, session_id)
 
 
-def approve(conn, session_id, person_id, total_p, version=None):
+def approve(conn, session_id, person_id, total_p, version=None, confirm_amounts=False):
     s = _live(conn, session_id)
     _check_version(s, version)
     current = _basket_total(conn, session_id)
@@ -484,6 +484,27 @@ def approve(conn, session_id, person_id, total_p, version=None):
             "pack_missing",
             "Every line needs the pack it is bought in (unit_size, pack_unit, units_per_pack).",
             {"line_ids": missing},
+        )
+    odd = [
+        {
+            "line_id": ln["id"],
+            "name": ln["name"],
+            "needed_amount": ln["needed_amount"],
+            "amount": ln["amount"],
+        }
+        for ln in view(conn, session_id)["lines"]
+        if ln["state"] in ("ready", "in_basket")
+        and ln["needed_amount"]
+        and ln["amount"]
+        and not 0.5 <= ln["amount"] / ln["needed_amount"] <= 2
+    ]
+    if odd and not confirm_amounts:
+        raise ApiError(
+            409,
+            "amount_check",
+            "These lines buy much more or less than is needed. Check the pack sizes and "
+            "quantities; if they are right, approve again with confirm_amounts=true.",
+            {"lines": odd},
         )
     if total_p != current:
         raise ApiError(
@@ -647,7 +668,7 @@ def submit(
             if ln["state"] == "unavailable":  # ORD-10: stays pending for next time
                 continue
             prod = conn.execute("SELECT * FROM product WHERE id=?", (ln["product_id"],)).fetchone()
-            pack_amt = packs.amount(ln, prod)
+            pack_amt = packs.amount(ln)
             base = ln["quantity"] * pack_amt if pack_amt else ln["quantity"]
             conn.execute(
                 "INSERT INTO purchase_line(purchase_id,item_id,product_id,name_as_sold,quantity,"

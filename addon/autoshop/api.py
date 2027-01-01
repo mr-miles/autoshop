@@ -14,7 +14,7 @@ from pydantic import BaseModel
 from . import catalog, db, importer, purchases, sessions, suggestions
 from .db import ApiError
 
-VERSION = "0.1.7"
+VERSION = "0.1.8"
 MIN_KEY_LEN = 32
 
 
@@ -82,6 +82,7 @@ class Approve(BaseModel):
     person_id: int
     total_p: int
     version: int | None = None
+    confirm_amounts: bool = False
 
 
 class Submit(BaseModel):
@@ -197,8 +198,9 @@ TOOLS = {
     "approve": (
         "record_approval",
         "Record a person's approval",
-        "Record that a person approved the items and total_p (pence) in the chat. "
-        "The total must equal the basket total.",
+        "Record that a person approved the items and total_p (pence) in the chat. The total must "
+        "equal the basket total. Refused with amount_check if a line buys under half or over twice "
+        "its needed_amount; fix the pack, or send confirm_amounts=true if it is right.",
     ),
     "submit": (
         "submit_order",
@@ -269,9 +271,9 @@ TOOLS = {
 # Sent to Claude as the server's instructions by OpenAPI-to-MCP bridges, which cut them at 2,000
 # characters. Put the part that matters first. A test keeps this under the limit.
 INSTRUCTIONS = """\
-Household shopping app. You prepare orders with a person; the app works out what is due. \
+Household shopping app: you prepare orders with a person. \
 Never place an order, or change a shop basket or account, without the person's say-so. \
-Prices are pence. Amounts use the item's base unit (g, ml or each).
+Prices are pence; amounts use base units (g, ml, each).
 
 Order workflow:
 1. start_order for one shop. Lines are suggested products with a reason and needed_amount. \
@@ -283,19 +285,19 @@ state=dropped removes a line (paused until the shop's next order); state=unavail
 for next time. add_line adds anything else; needed_amount is what they want, e.g. 12 cans.
 3. Fill the basket in the browser. Lines hold what is needed, not the pack: choose the pack on \
 the shop's page and record it: quantity (packs), unit_size, pack_unit, units_per_pack (two \
-6-packs of 330 ml: 2, 330, ml, 6) and price_p for the whole line. Check a prefilled pack \
-against the listing.
+6-packs of 330 ml: 2, 330, ml, 6) and price_p for the whole line. Never guess a pack: read \
+it from the listing, and check a prefilled one. amount_check means packs do not match the need.
 4. Show the person every item and the total with delivery. Only when they agree in chat, call \
 record_approval with that total; never approve for them. Any change cancels approval.
 5. The person places the order. Then submit_order with the order number, delivery date, \
-delivery_p, discount_p, the same total_p and a unique idempotency-key (repeats are safe).
+delivery_p, discount_p, the same total_p and a unique idempotency-key.
 6. abandon_order if they give up. To change a submitted, unfinalised order: reopen_order, \
-edit, approve again, submit_order (it updates that order).
+edit, approve again, submit_order.
 
 After delivery: get_history state=placed lists orders without final prices; read the order \
 page, then finalise_order, marking price_changed, substituted or missing lines. In-person \
-shopping: record_purchase; on total_mismatch ask before accept_difference=true. set_frequency \
-needs a reason. Read error codes and explain them plainly.
+shopping: record_purchase; on total_mismatch ask before accept_difference=true. Read error \
+codes and explain them plainly.
 """
 
 
@@ -391,7 +393,9 @@ def create_app(
     def approve(sid: int, body: Approve, conn=Depends(conn_dep)):
         if not conn.execute("SELECT 1 FROM person WHERE id=?", (body.person_id,)).fetchone():
             raise ApiError(404, "not_found", f"Person {body.person_id} not found")
-        return sessions.approve(conn, sid, body.person_id, body.total_p, body.version)
+        return sessions.approve(
+            conn, sid, body.person_id, body.total_p, body.version, body.confirm_amounts
+        )
 
     @app.post(f"{r}/sessions/{{sid}}/submit", status_code=201, dependencies=guard)
     def submit(

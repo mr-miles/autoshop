@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.8
+- Fix: a line with no pack was silently given its product's old imported size, often 1, so 12 eggs were saved as 1 egg and 1 kg as 1 g, and due dates came out wrong. The product's size is no longer used: a line must state its own pack (or start from how it was last bought) before it can be approved.
+- Approval is refused with amount_check when a line buys under half or over twice its needed_amount. Fix the pack, or send confirm_amounts=true if it is right.
+- To correct an order already saved with wrong sizes: reopen_order, set the right unit_size, pack_unit and units_per_pack on every line with edit_lines, approve and submit again. That rewrites the order's lines and recalculates the frequencies.
+
 ## 0.1.7
 - Order lines state a need first (needed_amount, in the item's base unit: 12 cans) and the pack is recorded on the line when the order is made: quantity (packs), unit_size, pack_unit (g, kg, ml, cl, l, each) and units_per_pack. Two 6-packs of 330 ml cans is quantity 2, 330 ml, 6 per pack. Pack sizes are not kept on products.
 - Order lines show the pack, the total amount, how many packs meet the need, and a short_of_need warning. A line starts from the pack its product was last bought as. Approval needs every line to have a pack (pack_missing). A pack of the wrong kind of unit is refused (unit_mismatch). Purchase lines keep the pack as bought.

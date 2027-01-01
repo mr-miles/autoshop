@@ -68,7 +68,13 @@ def test_full_order_cycle_over_http(client):
     assert again.status_code == 409 and again.json()["error"]["code"] == "session_already_open"
 
     line = sess["lines"][0]["id"]
-    client.patch(f"/api/v1/sessions/{sess['id']}/lines/{line}", headers=H, json={"price_p": 350})
+    url = f"/api/v1/sessions/{sess['id']}/lines/{line}"
+    client.patch(url, headers=H, json={"price_p": 350})
+    need_pack = client.post(
+        f"/api/v1/sessions/{sess['id']}/approve", headers=H, json={"person_id": 1, "total_p": 350}
+    )  # the product's own old size is not trusted: the pack must be stated
+    assert need_pack.status_code == 409 and need_pack.json()["error"]["code"] == "pack_missing"
+    client.patch(url, headers=H, json={"unit_size": 1, "pack_unit": "each"})
     sub = {"shop_order_no": "N1", "bought_on": "2027-01-03", "total_p": 350}
     r = client.post(
         f"/api/v1/sessions/{sess['id']}/submit", headers={**H, "Idempotency-Key": "a"}, json=sub
@@ -168,6 +174,8 @@ def test_instructions_fit_the_bridge_limit_and_name_real_tools(client):
         "unit_size",
         "pack_unit",
         "units_per_pack",
+        "amount_check",
+        "confirm_amounts",
     }
     unknown = {n for n in named if n not in ids and n not in args and not n.startswith("state")}
     assert not unknown, unknown

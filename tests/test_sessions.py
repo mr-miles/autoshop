@@ -34,7 +34,8 @@ def world():
         for iid, pid, n in ((1, 10, "Oats 1kg"), (2, 11, "Rice 1kg")):
             c.execute(
                 "INSERT INTO purchase_line(purchase_id,item_id,product_id,name_as_sold,quantity,"
-                "base_amount,checkout_price_p) VALUES (?,?,?,?,1,1,200)",
+                "base_amount,unit_size,pack_unit,units_per_pack,checkout_price_p)"
+                " VALUES (?,?,?,?,1,1,1,'each',1,200)",
                 (pur, iid, pid, n),
             )
     for iid in (1, 2):
@@ -281,3 +282,68 @@ class BatchEdit(unittest.TestCase):
         with self.assertRaises(db.ApiError) as e:
             sessions.edit_lines(c, s["id"], edits=[{"line_id": a["id"], "price_p": 1}], version=v)
         self.assertEqual(e.exception.code, "changed_by_someone_else")
+
+
+class WrongAmounts(unittest.TestCase):
+    """12 eggs must not be saved as 1 egg, or 1 kg as 1 g, without someone saying so."""
+
+    def test_pack_of_one_against_a_need_of_twelve_is_refused(self):
+        c, shop = world()
+        c.execute("UPDATE product SET base_amount=1")  # the old imported size: the trap
+        s = sessions.start(c, shop, TODAY)
+        ln = s["lines"][0]
+        c.execute("UPDATE session_line SET needed_amount=12")
+        c.execute("UPDATE session_line SET unit_size=NULL, pack_unit=NULL, units_per_pack=NULL")
+        with self.assertRaises(db.ApiError) as e:  # no pack stated: the product's size is ignored
+            sessions.approve(c, s["id"], 1, 0)
+        self.assertEqual(e.exception.code, "pack_missing")
+        sessions.edit_lines(
+            c,
+            s["id"],
+            edits=[
+                {"line_id": x["id"], "quantity": 1, "unit_size": 1, "pack_unit": "each"}
+                for x in s["lines"]
+            ],
+        )
+        with self.assertRaises(db.ApiError) as e:  # 1 against 12
+            sessions.approve(c, s["id"], 1, 0)
+        self.assertEqual(e.exception.code, "amount_check")
+        self.assertEqual(e.exception.details["lines"][0]["needed_amount"], 12)
+        sessions.edit_lines(  # two 6-packs is what was meant
+            c,
+            s["id"],
+            edits=[
+                {
+                    "line_id": x["id"],
+                    "quantity": 2,
+                    "unit_size": 1,
+                    "pack_unit": "each",
+                    "units_per_pack": 6,
+                }
+                for x in s["lines"]
+            ],
+        )
+        self.assertEqual(sessions.approve(c, s["id"], 1, 0)["state"], "approved")
+        self.assertEqual(ln["id"], s["lines"][0]["id"])
+
+    def test_repairing_a_submitted_order_by_reopening(self):
+        c, shop = world()
+        s = sessions.start(c, shop, TODAY)
+        sessions.approve(c, s["id"], 1, 0)
+        pid = sessions.submit(
+            c, s["id"], shop_order_no="Q", bought_on="2027-01-04", total_p=0, today=TODAY
+        )["purchase_id"]
+        c.execute("UPDATE purchase_line SET base_amount=1, unit_size=NULL, pack_unit=NULL")
+        r = sessions.reopen(c, pid)
+        for x in r["lines"]:  # the wrong size is blank, so it cannot be approved until fixed
+            sessions.set_line(c, r["id"], x["id"], unit_size=6, pack_unit="each", quantity=2)
+        sessions.approve(c, r["id"], 1, 0)
+        sessions.submit(
+            c, r["id"], shop_order_no="Q", bought_on="2027-01-04", total_p=0, today=TODAY
+        )
+        amounts = {x["base_amount"] for x in purchases_lines(c, pid)}
+        self.assertEqual(amounts, {12})
+
+
+def purchases_lines(c, pid):
+    return c.execute("SELECT * FROM purchase_line WHERE purchase_id=?", (pid,)).fetchall()

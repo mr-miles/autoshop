@@ -38,12 +38,10 @@ def check_unit(pack_unit, item_base_unit):
         )
 
 
-def amount(line, product=None):
-    """Base units in one pack: the line's own pack, else the product's known size, else None."""
-    a = resolve(line["unit_size"], line["pack_unit"], line["units_per_pack"])
-    if a is None and product is not None and product["base_amount"]:
-        return product["base_amount"]
-    return a
+def amount(line):
+    """Base units in one pack, from the line's own pack only. A product's old size is not used:
+    for many imported products it is 1, which silently turned 12 eggs into one egg."""
+    return resolve(line["unit_size"], line["pack_unit"], line["units_per_pack"])
 
 
 def text(unit_size, pack_unit, units_per_pack):
