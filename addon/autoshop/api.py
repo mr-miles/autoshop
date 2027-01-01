@@ -3,6 +3,7 @@
 import hmac
 import os
 import sqlite3
+import tempfile
 from collections.abc import Callable
 from datetime import date
 
@@ -10,7 +11,7 @@ from fastapi import Depends, FastAPI, Header, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from . import catalog, db, purchases, sessions, suggestions
+from . import catalog, db, importer, purchases, sessions, suggestions
 from .db import ApiError
 
 VERSION = "0.1.0"
@@ -254,5 +255,16 @@ def create_app(
     def new_frequency(iid: int, body: NewFrequency, conn=Depends(conn_dep)):
         fid = catalog.set_item_frequency(conn, iid, today=today(), **body.model_dump())
         return {"id": fid, "current": dict(suggestions.current_frequency(conn, iid))}
+
+    @app.post(f"{r}/imports/history", dependencies=guard)
+    async def import_history(request: Request, conn=Depends(conn_dep)):
+        """Body: the household workbook (.xlsx), sent as raw bytes."""
+        data = await request.body()
+        if not data:
+            raise ApiError(400, "invalid_request", "Send the .xlsx file as the request body.")
+        with tempfile.NamedTemporaryFile(suffix=".xlsx") as f:
+            f.write(data)
+            f.flush()
+            return importer.load(conn, f.name, today=today())
 
     return app

@@ -100,3 +100,15 @@ def test_unknown_person_cannot_approve(client):
         f"/api/v1/sessions/{sess['id']}/approve", headers=H, json={"person_id": 99, "total_p": 0}
     )
     assert r.status_code == 404
+
+
+def test_import_over_http(client):
+    import os
+
+    path = os.environ.get("AUTOSHOP_SAMPLE_XLSX", "data/grocery-usuals-and-orders.xlsx")
+    if not os.path.exists(path):
+        pytest.skip("household workbook not present")
+    with open(path, "rb") as f:
+        r = client.post("/api/v1/imports/history", headers=H, content=f.read())
+    assert r.status_code == 200 and r.json()["orders_imported"] == 32
+    assert client.post("/api/v1/imports/history", headers=H, content=b"").status_code == 400

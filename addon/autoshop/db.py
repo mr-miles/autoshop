@@ -29,7 +29,9 @@ def now():
 
 
 def connect(path=":memory:"):
-    conn = sqlite3.connect(path, isolation_level=None)  # we manage transactions ourselves
+    conn = sqlite3.connect(
+        path, isolation_level=None, check_same_thread=False
+    )  # we manage transactions ourselves
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     have = conn.execute("SELECT count(*) FROM sqlite_master WHERE name='shop'").fetchone()[0]
