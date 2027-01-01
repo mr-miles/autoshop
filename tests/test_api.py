@@ -145,3 +145,26 @@ def test_spec_needs_the_key_and_names_every_tool(client):
     for item in spec["paths"].values():
         for op in item.values():
             assert op["summary"] and op["description"]
+
+
+def test_instructions_fit_the_bridge_limit_and_name_real_tools(client):
+    import re
+
+    assert len(api.INSTRUCTIONS) <= 2000
+    spec = client.get("/api/v1/openapi.json", headers=H).json()
+    assert spec["info"]["description"] == api.INSTRUCTIONS
+    ids = {op["operationId"] for item in spec["paths"].values() for op in item.values()}
+    named = set(re.findall(r"\b([a-z]+(?:_[a-z]+)+)\b", api.INSTRUCTIONS))
+    args = {
+        "needs_product",
+        "total_mismatch",
+        "price_changed",
+        "is_default",
+        "price_p",
+        "total_p",
+        "delivery_p",
+        "discount_p",
+        "accept_difference",
+    }
+    unknown = {n for n in named if n not in ids and n not in args and not n.startswith("state")}
+    assert not unknown, unknown

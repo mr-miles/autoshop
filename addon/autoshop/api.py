@@ -206,6 +206,36 @@ TOOLS = {
     ),
 }
 
+# Sent to Claude as the server's instructions by OpenAPI-to-MCP bridges, which cut them at 2,000
+# characters. Put the part that matters first. A test keeps this under the limit.
+INSTRUCTIONS = """\
+Household shopping app. You prepare orders with a person; the app works out what is due. \
+Never place an order, or change a shop basket or account, without the person's say-so. \
+Prices are pence. Amounts use the item's base unit.
+
+Order workflow:
+1. start_order for one shop. Lines are suggested products, each with a reason. needs_product \
+lists due items with no product at this shop: find one on the shop's site, then add_product and \
+link_product (is_default=true) so it is not asked again.
+2. Review with the person. Ask only about unclear items, and pass asked=true on the call that \
+follows so questions are counted. set_line changes quantity or product. state=dropped removes a \
+line (paused until the shop's next order). state=unavailable keeps it for next time. add_line \
+adds anything not on the list.
+3. Fill the basket in the browser and record each line's price_p from it.
+4. Show the person every item and the total including delivery. Only when they agree in the \
+chat, call record_approval with that total. Never approve for them. Any later change cancels \
+the approval, so confirm the new total.
+5. The person places the order. Then submit_order with the shop's order number, delivery date, \
+delivery_p, discount_p and the same total_p, with a unique idempotency-key (repeats are safe).
+6. If the person gives up, abandon_order.
+
+After delivery: get_history with state=placed lists orders with no final prices. Read the \
+order page or receipt, then finalise_order, marking price_changed, substituted or missing \
+lines. Shopping done in person: record_purchase; if total_mismatch, ask the person before \
+sending accept_difference=true. set_frequency needs a reason. Errors carry a code: read it and \
+explain in plain words.
+"""
+
 
 def create_app(
     db_path: str, claude_key: str | None = None, today: Callable[[], date] = date.today
@@ -218,9 +248,7 @@ def create_app(
     app = FastAPI(
         title="Autoshop",
         version=VERSION,
-        description="Household shopping suggestions and order history. Prices are in pence. "
-        "Amounts use the item's base unit (each, g or ml). A person must approve an order's "
-        "items and total in the chat before it is submitted.",
+        description=INSTRUCTIONS,
         openapi_url=None,  # served below, behind the key
         docs_url=None,
         redoc_url=None,

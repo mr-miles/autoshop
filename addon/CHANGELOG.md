@@ -2,6 +2,7 @@
 
 ## 0.1.2
 - Serve the API description at /api/v1/openapi.json (with the key), with a named tool per endpoint, for OpenAPI-to-MCP bridges.
+- Add workflow instructions (under 2,000 characters) that bridges pass to Claude: the order steps, when to ask, and that only a person approves.
 
 ## 0.1.1
 - Publish the image under the bare version tag, which Home Assistant needs to pull it.
