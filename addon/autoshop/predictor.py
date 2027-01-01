@@ -1,6 +1,7 @@
 """Prediction rules, version 1 (docs/4-technical-design.md). Pure functions, no I/O."""
+
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import timedelta
 
 RULE_VERSION = "1"
 
@@ -39,7 +40,7 @@ def calculate(purchases, today):
     """
     pts = combine_same_day(purchases)
     gaps = []  # (days_per_unit, weight)
-    for (d0, a0), (d1, _) in zip(pts, pts[1:]):
+    for (d0, a0), (d1, _) in zip(pts, pts[1:], strict=False):
         if a0 <= 0:
             continue
         dpu = (d1 - d0).days / a0
@@ -88,7 +89,7 @@ def next_order(order_dates, today, lookahead_days=None):
         gap = lookahead_days
     elif len(dates) >= 2:
         recent = dates[-6:]
-        gaps = sorted((b - a).days for a, b in zip(recent, recent[1:]))
+        gaps = sorted((b - a).days for a, b in zip(recent, recent[1:], strict=False))
         n = len(gaps)
         gap = gaps[n // 2] if n % 2 else (gaps[n // 2 - 1] + gaps[n // 2]) / 2
     else:

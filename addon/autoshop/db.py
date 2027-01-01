@@ -1,13 +1,18 @@
 """SQLite access: connection, schema, transactions, change log."""
+
 import contextlib
 import json
 import os
 import sqlite3
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 SCHEMA = os.path.join(os.path.dirname(__file__), "schema.sql")
-SHOPS = [("Sainsbury's", "online"), ("Riverford", "online"),
-         ("BuyWholeFoodsOnline", "online"), ("In person", "in_person")]
+SHOPS = [
+    ("Sainsbury's", "online"),
+    ("Riverford", "online"),
+    ("BuyWholeFoodsOnline", "online"),
+    ("In person", "in_person"),
+]
 
 
 class ApiError(Exception):
@@ -20,7 +25,7 @@ class ApiError(Exception):
 
 
 def now():
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def connect(path=":memory:"):
@@ -51,12 +56,35 @@ def tx(conn):
         raise
 
 
-def log(conn, *, actor, kind, record_type, record_id, before=None, after=None,
-        phase="list", session_id=None, person_id=None, undoes_id=None):
+def log(
+    conn,
+    *,
+    actor,
+    kind,
+    record_type,
+    record_id,
+    before=None,
+    after=None,
+    phase="list",
+    session_id=None,
+    person_id=None,
+    undoes_id=None,
+):
     cur = conn.execute(
         "INSERT INTO change_log(at,actor,person_id,phase,session_id,kind,record_type,record_id,"
         "before_json,after_json,undoes_id) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-        (now(), actor, person_id, phase, session_id, kind, record_type, record_id,
-         json.dumps(before) if before is not None else None,
-         json.dumps(after) if after is not None else None, undoes_id))
+        (
+            now(),
+            actor,
+            person_id,
+            phase,
+            session_id,
+            kind,
+            record_type,
+            record_id,
+            json.dumps(before) if before is not None else None,
+            json.dumps(after) if after is not None else None,
+            undoes_id,
+        ),
+    )
     return cur.lastrowid

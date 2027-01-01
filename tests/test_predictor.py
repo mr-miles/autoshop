@@ -1,12 +1,19 @@
-import sys, unittest
+import sys
+import unittest
 from datetime import date
+
 sys.path.insert(0, "addon")
 from autoshop import predictor as p
 
 
 class Raisins(unittest.TestCase):  # PRED-1
-    data = [(date(2024, 12, 16), 12.5), (date(2025, 3, 13), 15), (date(2025, 8, 13), 17.5),
-            (date(2026, 5, 4), 5), (date(2026, 12, 6), 10)]
+    data = [
+        (date(2024, 12, 16), 12.5),
+        (date(2025, 3, 13), 15),
+        (date(2025, 8, 13), 17.5),
+        (date(2026, 5, 4), 5),
+        (date(2026, 12, 6), 10),
+    ]
 
     def test_frequency_and_due_date(self):
         f = p.calculate(self.data, date(2026, 12, 31))
