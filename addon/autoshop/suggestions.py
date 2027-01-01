@@ -18,7 +18,7 @@ def item_purchases(conn, item_id, *, respect_history_from=True):
            FROM purchase_line pl JOIN purchase p ON p.id = pl.purchase_id
            JOIN shop s ON s.id = p.shop_id
            WHERE pl.item_id = ? AND p.is_one_off = 0 AND p.state != 'cancelled'
-             AND pl.result != 'missing'
+             AND pl.result NOT IN ('missing','substituted')
            GROUP BY p.bought_on, s.history_from""",
         (item_id,),
     ).fetchall()
