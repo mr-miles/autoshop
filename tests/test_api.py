@@ -167,3 +167,19 @@ def test_instructions_fit_the_bridge_limit_and_name_real_tools(client):
     }
     unknown = {n for n in named if n not in ids and n not in args and not n.startswith("state")}
     assert not unknown, unknown
+
+
+def test_link_product_body_is_optional(client):
+    s = client.get("/api/v1/shops", headers=H).json()["shops"][0]["id"]
+    item = client.post(
+        "/api/v1/items", headers=H, json={"name": "oats", "base_unit": "each"}
+    ).json()["id"]
+    prod = client.post(
+        "/api/v1/products", headers=H, json={"shop_id": s, "name": "Oats 1kg", "base_amount": 1}
+    ).json()["id"]
+    url = f"/api/v1/items/{item}/products/{prod}"
+    assert client.put(url, headers=H).status_code == 200  # no body at all
+    assert client.put(url, headers=H, json={}).status_code == 200
+    spec = client.get("/api/v1/openapi.json").json()
+    op = spec["paths"]["/api/v1/items/{iid}/products/{pid}"]["put"]
+    assert not op["requestBody"].get("required")

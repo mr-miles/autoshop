@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.6
+- link_product no longer fails with 422 when is_default is left out: the body is optional.
+
 ## 0.1.5
 - Add edit_lines (PATCH /sessions/{id}/lines): change and add many lines in one call, all or none, with the order returned once.
 

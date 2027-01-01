@@ -14,7 +14,7 @@ from pydantic import BaseModel
 from . import catalog, db, importer, purchases, sessions, suggestions
 from .db import ApiError
 
-VERSION = "0.1.5"
+VERSION = "0.1.6"
 MIN_KEY_LEN = 32
 
 
@@ -432,8 +432,8 @@ def create_app(
         return catalog.add_product(conn, **body.model_dump())
 
     @app.put(f"{r}/items/{{iid}}/products/{{pid}}", dependencies=guard)
-    def link_product(iid: int, pid: int, body: LinkProduct, conn=Depends(conn_dep)):
-        catalog.link_product(conn, iid, pid, body.is_default)
+    def link_product(iid: int, pid: int, body: LinkProduct | None = None, conn=Depends(conn_dep)):
+        catalog.link_product(conn, iid, pid, body.is_default if body else False)
         return {"products": catalog.item_products(conn, iid)}
 
     @app.post(f"{r}/items/{{iid}}/frequencies", status_code=201, dependencies=guard)
