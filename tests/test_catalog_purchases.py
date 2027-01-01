@@ -61,7 +61,6 @@ def test_pack_amounts_recorded_in_base_units(c):  # PROD-5
     ln = sessions.add_line(
         c, sess["id"], p, quantity=7, price_p=5000, unit_size=1.25, pack_unit="kg"
     )["lines"][0]
-    sessions.approve(c, sess["id"], 1, 5000, confirm_amounts=True)  # no need was stated
     r = sessions.submit(
         c, sess["id"], shop_order_no="R1", bought_on="2027-01-02", total_p=5000, today=TODAY
     )
@@ -78,7 +77,6 @@ def _placed_order(c):
     pack = dict(unit_size=1, pack_unit="each")
     sessions.add_line(c, sess["id"], p1, 1, 400, item_id=i, **pack)
     sessions.add_line(c, sess["id"], p2, 1, 150, **pack)
-    sessions.approve(c, sess["id"], 1, 550)
     r = sessions.submit(
         c, sess["id"], shop_order_no="Z", bought_on="2027-01-02", total_p=550, today=TODAY
     )

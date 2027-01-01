@@ -3,7 +3,7 @@
 Claude desktop starts a small program that turns the add-on's API into tools. We use
 [`api-mcp`](https://github.com/rosaldo/api-mcp) for this: one `.exe`, nothing else to install. It
 reads the add-on's OpenAPI description (`/api/v1/openapi.json`, public like `/health`; it holds no household data) and makes one
-tool per endpoint, named as in `addon/autoshop/api.py` (`start_order`, `record_approval`, ...).
+tool per endpoint, named as in `addon/autoshop/api.py` (`start_order`, `submit_order`, ...).
 The PC must be on, and on the home network, while an order is being prepared.
 
 Tested with api-mcp v1.15.0 against the API on Linux, driving a full order cycle over MCP. Not yet

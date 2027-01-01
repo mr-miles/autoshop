@@ -107,14 +107,6 @@ def set_line(
 
 
 @mcp.tool()
-def record_approval(session_id: int, person_id: int, total_p: int) -> str:
-    """Record that a person approved the items and total (pence) in the chat."""
-    return call(
-        "POST", f"/sessions/{session_id}/approve", body={"person_id": person_id, "total_p": total_p}
-    )
-
-
-@mcp.tool()
 def submit_order(
     session_id: int,
     bought_on: str,

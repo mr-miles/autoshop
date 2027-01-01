@@ -8,7 +8,7 @@ import sqlite3
 from datetime import UTC, datetime
 
 SCHEMA = os.path.join(os.path.dirname(__file__), "schema.sql")
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 
 # version -> SQL or callable(conn) that upgrades a database from (version - 1) to version
@@ -71,6 +71,15 @@ def _v5(conn):
     _delete_order_32(conn, [("receipt", "final"), ("order", "placed")])
 
 
+def _v6(conn):
+    """Approval is gone: submit_order does the checking. A session left in the approved state is
+    simply open again."""
+    conn.execute(
+        "UPDATE order_session SET state='open', approved_at=NULL, approved_total_p=NULL"
+        " WHERE state='approved'"
+    )
+
+
 def _delete_order_32(conn, kinds):
     """Delete purchase 32 only if it is the wrong one, then recalculate. The wrong one has no
     session and one of the given (source, state) pairs."""
@@ -116,7 +125,7 @@ def _delete_order_32(conn, kinds):
     suggestions.refresh(conn, today)
 
 
-MIGRATIONS: dict = {2: _v2, 3: _v3, 4: _v4, 5: _v5}
+MIGRATIONS: dict = {2: _v2, 3: _v3, 4: _v4, 5: _v5, 6: _v6}
 
 SHOPS = [
     ("Sainsbury's", "online"),

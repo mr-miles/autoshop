@@ -34,7 +34,7 @@ Targets will be set after the first eight orders, once there is a starting point
 
 1. **Everyday use needs no AI.** The lists, the history and the suggestions run on fixed rules at home, and keep working without Claude or the internet.
 2. **Claude uses the API and nothing else.** It never reads the database, the files or Home Assistant directly.
-3. **People decide what is bought.** Nothing is submitted until a person approves the items and the total.
+3. **People decide what is bought.** Claude shows the items and the total, and the order is placed only once a person agrees in the chat. The app checks that what is recorded is consistent; it cannot check the agreement.
 4. **Ask once.** A product choice can be remembered, so the same question does not come up again.
 5. **Record why, not just what.** Every suggestion, change and price keeps enough detail to show where the predictions went wrong.
 6. **Everything automatic can be undone.** Frequencies change without approval, so each change is logged with its reason and can be reversed.
@@ -45,7 +45,7 @@ Targets will be set after the first eight orders, once there is a starting point
 | --- | --- | --- |
 | Keeps the waiting list, and a list for each online shop | Suggests a product for each request | Add requests, and edit or remove their own |
 | Works out what is due, and adds the product to its shop’s list | Changes, pauses or removes suggestions | View what is suggested and when |
-| Works out when each shop’s next order is likely | Fills the shop’s basket in the browser | Approve the order in the chat |
+| Works out when each shop’s next order is likely | Fills the shop’s basket in the browser | Agree the order in the chat |
 | Stores orders, prices and changes | Records what was ordered and the prices | Upload receipts, and remove any not yet processed |
 | Recalculates frequencies | Reads receipts, and records final prices | See what still needs doing |
 | Measures its own accuracy | Manages products, corrections and frequencies, and reports on accuracy | Tell Claude about mistakes |
@@ -56,7 +56,7 @@ The first version covers one complete order cycle, run with Claude. It has no ca
 
 1. Claude starts an order for a shop, and the app suggests what is due.
 2. The person reviews the list with Claude, and adds, removes, swaps or changes amounts.
-3. Claude fills the basket in the browser, and the order is placed once the person approves it.
+3. Claude fills the basket in the browser, and the order is placed once the person agrees to it.
 4. The app saves what was suggested, changed and ordered. Anything removed is paused until that shop’s next order.
 5. At the start of the next order, Claude checks the last one for final prices and missing items.
 

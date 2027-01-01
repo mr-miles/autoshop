@@ -1,7 +1,10 @@
 # Changelog
 
+## 0.1.13
+- The approval step is removed (record_approval and POST /sessions/{id}/approve). Claude fills the basket in the person's own browser, so the app could never stop an order, and it had to trust Claude that a person agreed. submit_order now does the checking instead: every line must have its price (price_missing) and pack (pack_missing), the amounts must be close to what was needed (amount_check, unless confirm_amounts=true) and the total must match (total_mismatch). The time of submission is recorded. A session left in the approved state is reopened by the upgrade (schema version 6). The instructions still tell Claude to get the person's agreement in the chat first.
+
 ## 0.1.12
-- Short replies for long orders. get_order, add_line, set_line, edit_lines and record_approval take `?detail=summary`, which returns only the totals, warnings, line count and the ids of lines still without a price or pack, instead of every line. get_order also takes `?only=needs_price` or `?only=needs_pack` to return just those lines.
+- Short replies for long orders. get_order, add_line, set_line and edit_lines take `?detail=summary`, which returns only the totals, warnings, line count and the ids of lines still without a price or pack, instead of every line. get_order also takes `?only=needs_price` or `?only=needs_pack` to return just those lines.
 
 ## 0.1.11
 - One-off database upgrade (schema version 5): deletes order 32, the copy that was saved without an order session (receipt-sourced and final, or already set back to placed), so that it can be made again properly through start_order and submit_order. It is deleted only if it has no session. Frequencies that had counted it are recalculated, and the items become due for suggestion again. The copy kept before the upgrade (autoshop.db.before-v4) still holds it.

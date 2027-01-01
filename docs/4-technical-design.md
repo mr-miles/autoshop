@@ -37,7 +37,7 @@ This is the full design. The first version has only the add-on on the Green, its
 3. For each waiting item, Claude suggests a product. The person accepts it, picks another, or leaves the item waiting for a different shop.
 4. Each accepted product joins the order and is linked to the waiting item.
 5. Claude fills the shop’s basket in Chrome, and records quantities and prices.
-6. The person approves the items and total.
+6. The person agrees to the items and total in the chat.
 7. The order is placed at the shop, and Claude submits the session with the shop’s order number.
 8. The app saves the purchase, closes the linked waiting items and recalculates frequencies.
 9. After delivery, someone uploads the final receipt, or Claude reads the shop’s order page. Claude then records the final prices.
@@ -415,7 +415,7 @@ The first version needs 21 requests, all used by Claude. The sections below desc
 
 | Job | Requests |
 | --- | --- |
-| Placing an order | `POST /sessions`, `GET /sessions/{id}`, `POST /sessions/{id}/lines`, `PATCH /sessions/{id}/lines/{line_id}`, `POST /sessions/{id}/approve`, `POST /sessions/{id}/submit`, `POST /sessions/{id}/abandon` |
+| Placing an order | `POST /sessions`, `GET /sessions/{id}`, `POST /sessions/{id}/lines`, `PATCH /sessions/{id}/lines/{line_id}`, `POST /sessions/{id}/submit`, `POST /sessions/{id}/abandon` |
 | Purchase history | `GET /purchases`, `GET /purchases/{id}`, `POST /purchases`, `POST /purchases/{id}/finalise` |
 | Items and products | `GET /items`, `POST /items`, `PATCH /items/{id}`, `GET /items/{id}/products`, `POST /products`, `PUT /items/{id}/products/{product_id}` |
 | Frequencies | `POST /items/{id}/frequencies` |
@@ -455,7 +455,6 @@ Only Claude’s key can use the requests below. They are grouped by the job Clau
 | `DELETE /sessions/{id}/matches/{waiting_item_id}` | Undo a match, so the item is waiting again |
 | `POST /sessions/{id}/lines` | Add a product that was on neither list |
 | `PATCH /sessions/{id}/lines/{line_id}` | Set the product, quantity, price or state |
-| `POST /sessions/{id}/approve` | Record a person’s approval of the total |
 | `POST /sessions/{id}/submit` | Record the order as placed |
 | `POST /sessions/{id}/abandon` | Close without ordering, and return matched items to Waiting |
 
@@ -578,14 +577,11 @@ POST /api/v1/sessions/31/matches
 { "waiting_item": { "id": 88, "state": "matched" }, "line_ids": [402], "version": 2 }
 ```
 
-### Example: approving and submitting
+### Example: submitting
 
-`total_p` includes delivery and discounts, and must match in both calls.
+`total_p` is the lines plus delivery less discounts. Submitting is refused unless every line has a price and a pack, the amounts are close to what was needed (`amount_check`, unless `confirm_amounts` is true) and the total matches.
 
 ```json
-POST /api/v1/sessions/31/approve
-{ "person_id": 2, "total_p": 5945 }
-
 POST /api/v1/sessions/31/submit
 Idempotency-Key: 6f1c2f0e-31
 { "shop_order_no": "1387338059", "bought_on": "2027-01-04",
@@ -627,9 +623,9 @@ Claude asks the person about any line it cannot read before sending this. If the
 Errors return a code that programs can act on, and a message for people.
 
 ```json
-{ "error": { "code": "approval_out_of_date",
-             "message": "The basket changed after it was approved. Approve the new total.",
-             "details": { "approved_p": 5945, "current_p": 6240 } } }
+{ "error": { "code": "total_mismatch",
+             "message": "Lines plus delivery less discount must equal the total.",
+             "details": { "computed_p": 6240, "submitted_p": 5945 } } }
 ```
 
 | Status | Codes |
@@ -638,7 +634,7 @@ Errors return a code that programs can act on, and a message for people.
 | 401 | `key_missing`, `key_cancelled` |
 | 403 | `not_allowed` |
 | 404 | `not_found` |
-| 409 | `session_already_open`, `not_approved`, `approval_out_of_date`, `total_mismatch`, `changed_by_someone_else`, `duplicate_receipt`, `receipt_already_processed` |
+| 409 | `session_already_open`, `price_missing`, `pack_missing`, `amount_check`, `total_mismatch`, `changed_by_someone_else`, `duplicate_receipt`, `receipt_already_processed` |
 | 413 | `file_too_large` |
 | 422 | `import_total_mismatch` |
 
@@ -658,7 +654,7 @@ The API contains no rules. It calls these services.
 | Pauses | `start`, `end`, `end_at_start(shop)`, `end_for_order(shop)`, `end_due(date)` | API, SessionService, PurchaseService, daily run |
 | ProductMatcher | `match(wording, shop)`, `choices(item, shop)`, `remember` | WaitingList, SessionService |
 | Predictor | `calculate(item)`, `next_order(shop)`, `refresh_suggestions`, `replay(rule)` | Daily run, PurchaseService, Overview, API |
-| SessionService | `start`, `match`, `unmatch`, `set_line`, `approve`, `submit`, `abandon`, `reopen_purchase` | API |
+| SessionService | `start`, `match`, `unmatch`, `set_line`, `submit`, `abandon`, `reopen_purchase` | API |
 | PurchaseService | `save`, `finalise`, `correct`, `export` | SessionService, ReceiptService, importer |
 | ReceiptService | `upload`, `queue`, `remove`, `save_result` | API |
 | MeasureService | `by_order`, `by_item` | API |
@@ -715,7 +711,6 @@ The connector turns each tool into one API request. It adds the key, and passes 
 | `get_order` | `GET /sessions/{id}` |
 | `match_waiting_item`, `undo_match` | `POST` and `DELETE /sessions/{id}/matches` |
 | `add_line`, `set_line` | `POST` and `PATCH /sessions/{id}/lines` |
-| `record_approval` | `POST /sessions/{id}/approve` |
 | `submit_order` | `POST /sessions/{id}/submit` |
 | `abandon_order` | `POST /sessions/{id}/abandon` |
 | `reopen_order` | `POST /purchases/{id}/reopen` |
@@ -770,9 +765,9 @@ These have been accepted as assumptions, and will be proved during building.
 
 The integration could also offer a real to-do list or sensors to Home Assistant, for voice control or automations. The database and API would not need to change.
 
-## How approval works
+## How agreement works
 
-A person approves the items and total in the chat, and Claude records it. The app checks that the total submitted matches the total approved, but it has to trust Claude that a person agreed.
+A person agrees to the items and total in the chat before the order is placed. The app has no step for it: Claude fills the basket in the person’s own browser, so the app cannot stop an order, and it would have to trust Claude that a person agreed. What it does at submission is check that the order is consistent: every line priced and with its pack, amounts close to what was needed, and a matching total. It records the time. The columns `approved_at` and `approved_total_p` are no longer used.
 
 ## Sources
 

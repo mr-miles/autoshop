@@ -85,12 +85,12 @@ People use cards on their Home Assistant dashboards, for five things only: addin
 | ORD-4 | Record the product chosen, and remember it for next time if the person asks. |
 | ORD-5 | Record each line’s quantity and price as shown in the shop’s basket. |
 | ORD-6 | Give Claude the shop’s minimum spend and change deadline, and warn when the basket is below the minimum. |
-| ORD-7 | Refuse to record an order as submitted until Claude has recorded a person’s approval, given in the chat, of its items and total. Any later change cancels the approval. |
+| ORD-7 | Refuse to record an order as submitted unless every line has its price and the pack it was bought in, the amounts bought are close to what was needed (or the person has confirmed them), and the lines plus delivery less discount equal the total. The person agrees to the items and total in the chat before the order is placed; the app cannot check that, and records the time of submission. |
 | ORD-8 | On submission, save the purchase, close the ordered suggestions and requests, pause every suggestion removed during the order until that shop’s next order starts, end earlier pauses that lasted until this order, and update frequencies, all together or not at all. |
 | ORD-9 | If a session is abandoned, leave the shop’s list as it was and return matched requests to the waiting list. |
 | ORD-10 | Keep unavailable items on their list for next time. |
 | ORD-11 | Record a repeated submission only once. |
-| ORD-12 | Let a submitted order be changed and approved again, up to the shop’s deadline. |
+| ORD-12 | Let a submitted order be changed and submitted again, until its final prices are recorded. |
 | ORD-13 | When a person accepts one or more products for a request, add them to the order and link them to that request. If they accept none, leave it waiting for another shop. |
 
 ## Order history

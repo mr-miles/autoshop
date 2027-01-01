@@ -14,7 +14,7 @@ from pydantic import BaseModel
 from . import catalog, db, importer, purchases, sessions, suggestions
 from .db import ApiError
 
-VERSION = "0.1.12"
+VERSION = "0.1.13"
 MIN_KEY_LEN = 32
 
 
@@ -78,19 +78,13 @@ class EditLines(BaseModel):
     asked: bool = False
 
 
-class Approve(BaseModel):
-    person_id: int
-    total_p: int
-    version: int | None = None
-    confirm_amounts: bool = False
-
-
 class Submit(BaseModel):
     shop_order_no: str | None = None
     bought_on: str
     total_p: int
     delivery_p: int = 0
     discount_p: int = 0
+    confirm_amounts: bool = False
 
 
 class NewItem(BaseModel):
@@ -199,20 +193,16 @@ TOOLS = {
         "Change a session line",
         "Change a line's product, quantity (packs), pack (unit_size, pack_unit, units_per_pack), "
         "needed_amount, price_p (pence, whole line) or state: ready, in_basket, unavailable or "
-        "dropped (dropped means removed). Any change cancels approval.",
-    ),
-    "approve": (
-        "record_approval",
-        "Record a person's approval",
-        "Record that a person approved the items and total_p (pence) in the chat. The total must "
-        "equal the basket total. Refused with amount_check if a line buys under half or over twice "
-        "its needed_amount; fix the pack, or send confirm_amounts=true if it is right.",
+        "dropped (dropped means removed).",
     ),
     "submit": (
         "submit_order",
         "Record the order as placed",
-        "Only after approval. total_p includes delivery_p and less discount_p and must match "
-        "the approved total. Send an Idempotency-Key header to make repeats safe.",
+        "Call once the person has agreed and placed the order. total_p is the lines plus "
+        "delivery_p less discount_p. Refused with price_missing, pack_missing, amount_check (a "
+        "line buys under half or over twice its needed_amount: fix it, or send "
+        "confirm_amounts=true if right) or total_mismatch. Send an Idempotency-Key header to make "
+        "repeats safe.",
     ),
     "edit_lines": (
         "edit_lines",
@@ -221,7 +211,7 @@ TOOLS = {
         "recording every price after filling the basket. edits: [{line_id, product_id, quantity, "
         "price_p, state, unit_size, pack_unit, units_per_pack}] (only the fields to change), adds: "
         "[{product_id, quantity, price_p, ...}]. "
-        "All are applied or none. Cancels any approval. Send ALL the lines in one call, with "
+        "All are applied or none. Send ALL the lines in one call, with "
         "?detail=summary so the reply is short: totals, warnings and the ids of lines still "
         "without a price or pack.",
     ),
@@ -233,7 +223,7 @@ TOOLS = {
     "reopen": (
         "reopen_order",
         "Change an order that is submitted but not finalised",
-        "Starts a session holding the order's lines. Edit, get approval and submit_order "
+        "Starts a session holding the order's lines. Edit, then submit_order "
         "again: that updates the same order. Refused once the order is finalised.",
     ),
     "list_purchases": (
@@ -290,12 +280,12 @@ for next time. add_line adds anything else; needed_amount is what they want, e.g
 the shop's page and record it: quantity (packs), unit_size, pack_unit, units_per_pack (two \
 6-packs of 330 ml: 2, 330, ml, 6) and price_p for the whole line. Never guess a pack: read \
 it from the listing, and check a prefilled one. amount_check means packs do not match the need.
-4. Show the person every item and the total with delivery. Only when they agree in chat, call \
-record_approval with that total; never approve for them. Any change cancels approval.
+4. Show the person every item and the total with delivery. Continue only when they agree in \
+chat. Any later change needs their agreement again.
 5. The person places the order. Then submit_order with the order number, delivery date, \
-delivery_p, discount_p, the same total_p and a unique idempotency-key.
+delivery_p, discount_p, the same total_p and a unique idempotency-key. Refusals list the lines to fix.
 6. abandon_order if they give up. To change a submitted, unfinalised order: reopen_order, \
-edit, approve again, submit_order.
+edit, submit_order.
 
 After delivery: get_history state=placed lists orders without final prices; read the order \
 page, then finalise_order, marking price_changed, substituted or missing lines. \
@@ -425,16 +415,6 @@ def create_app(
             [a.model_dump() for a in body.adds],
             body.version,
             body.asked,
-        )
-        return sessions.shape(out, detail)
-
-    @app.post(f"{r}/sessions/{{sid}}/approve", dependencies=guard)
-    def approve(sid: int, body: Approve, detail: str = "full", conn=Depends(conn_dep)):
-        sessions.check_shape(detail)
-        if not conn.execute("SELECT 1 FROM person WHERE id=?", (body.person_id,)).fetchone():
-            raise ApiError(404, "not_found", f"Person {body.person_id} not found")
-        out = sessions.approve(
-            conn, sid, body.person_id, body.total_p, body.version, body.confirm_amounts
         )
         return sessions.shape(out, detail)
 

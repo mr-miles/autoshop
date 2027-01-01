@@ -72,25 +72,19 @@ def test_full_order_cycle_over_http(client):
 
     line = sess["lines"][0]["id"]
     url = f"/api/v1/sessions/{sess['id']}/lines/{line}"
-    client.patch(url, headers=H, json={"price_p": 350})
-    need_pack = client.post(
-        f"/api/v1/sessions/{sess['id']}/approve", headers=H, json={"person_id": 1, "total_p": 350}
-    )  # the product's own old size is not trusted: the pack must be stated
-    assert need_pack.status_code == 409 and need_pack.json()["error"]["code"] == "pack_missing"
-    client.patch(url, headers=H, json={"unit_size": 1, "pack_unit": "each"})
     sub = {"shop_order_no": "N1", "bought_on": "2027-01-03", "total_p": 350}
-    r = client.post(
-        f"/api/v1/sessions/{sess['id']}/submit", headers={**H, "Idempotency-Key": "a"}, json=sub
-    )
-    assert r.status_code == 409 and r.json()["error"]["code"] == "not_approved"
-    assert (
-        client.post(
-            f"/api/v1/sessions/{sess['id']}/approve",
-            headers=H,
-            json={"person_id": 1, "total_p": 350},
-        ).status_code
-        == 200
-    )
+    key = {**H, "Idempotency-Key": "a"}
+    base = f"/api/v1/sessions/{sess['id']}/submit"
+    # nothing is recorded until every line has a price and a pack (the product's own old size
+    # is not trusted)
+    r = client.post(base, headers=key, json=sub)
+    assert r.status_code == 409 and r.json()["error"]["code"] == "price_missing"
+    client.patch(url, headers=H, json={"price_p": 350})
+    r = client.post(base, headers=key, json=sub)
+    assert r.status_code == 409 and r.json()["error"]["code"] == "pack_missing"
+    client.patch(url, headers=H, json={"unit_size": 1, "pack_unit": "each"})
+    r = client.post(base, headers=key, json={**sub, "total_p": 999})
+    assert r.status_code == 409 and r.json()["error"]["code"] == "total_mismatch"
     r1 = client.post(
         f"/api/v1/sessions/{sess['id']}/submit", headers={**H, "Idempotency-Key": "a"}, json=sub
     )
@@ -100,15 +94,6 @@ def test_full_order_cycle_over_http(client):
     assert r1.status_code == 201 and r1.json() == r2.json()
     purchases = client.get("/api/v1/purchases?state=placed", headers=H).json()["purchases"]
     assert len(purchases) == 1 and purchases[0]["checkout_total_p"] == 350
-
-
-def test_unknown_person_cannot_approve(client):
-    s = client.get("/api/v1/shops", headers=H).json()["shops"][0]["id"]
-    sess = client.post("/api/v1/sessions", headers=H, json={"shop_id": s}).json()
-    r = client.post(
-        f"/api/v1/sessions/{sess['id']}/approve", headers=H, json={"person_id": 99, "total_p": 0}
-    )
-    assert r.status_code == 404
 
 
 def test_import_over_http(client):
@@ -137,7 +122,6 @@ def test_spec_is_public_and_names_every_tool(client):
         "get_order",
         "add_line",
         "set_line",
-        "record_approval",
         "submit_order",
         "abandon_order",
         "get_history",
@@ -216,9 +200,8 @@ def test_need_first_then_pack_on_the_line(client):
     ).json()
     line = v["lines"][-1]
     assert line["needed_amount"] == 3960 and line["pack"] is None and line["amount"] is None
-    no_pack = client.post(
-        f"/api/v1/sessions/{sid}/approve", headers=H, json={"person_id": 1, "total_p": 500}
-    )
+    sub = {"shop_order_no": "Z1", "bought_on": "2027-01-05", "total_p": 500}
+    no_pack = client.post(f"/api/v1/sessions/{sid}/submit", headers=H, json=sub)
     assert no_pack.status_code == 409 and no_pack.json()["error"]["code"] == "pack_missing"
     # a pack of the wrong kind of unit is refused
     bad = client.patch(f"{url}/{line['id']}", headers=H, json={"unit_size": 1, "pack_unit": "each"})

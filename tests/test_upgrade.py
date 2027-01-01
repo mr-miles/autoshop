@@ -29,12 +29,12 @@ def test_new_database_is_at_current_version(tmp_path):
 def test_successful_upgrade_keeps_a_copy(tmp_path):
     p = str(tmp_path / "a.db")
     make(p)
-    steps = {6: "ALTER TABLE person ADD COLUMN nick TEXT;\nUPDATE person SET nick='M'"}
-    assert db.migrate(p, target=6, migrations=steps) is True
+    steps = {7: "ALTER TABLE person ADD COLUMN nick TEXT;\nUPDATE person SET nick='M'"}
+    assert db.migrate(p, target=7, migrations=steps) is True
     c = db.connect(p)
-    assert db.schema_version(c) == 6
+    assert db.schema_version(c) == 7
     assert c.execute("SELECT nick FROM person").fetchone()[0] == "M"
-    assert names(p + ".before-v5") == ["Miles"]
+    assert names(p + ".before-v6") == ["Miles"]
 
 
 def test_failed_upgrade_restores_earlier_data(tmp_path):  # QUAL-6
@@ -46,9 +46,9 @@ def test_failed_upgrade_restores_earlier_data(tmp_path):  # QUAL-6
         conn.execute("ALTER TABLE nothing ADD COLUMN x")  # fails after the delete
 
     with pytest.raises(db.MigrationError):
-        db.migrate(p, target=6, migrations={6: bad})
+        db.migrate(p, target=7, migrations={7: bad})
     assert names(p) == ["Miles"]
-    assert db.schema_version(db.connect(p)) == 5
+    assert db.schema_version(db.connect(p)) == 6
     db.connect(p).execute("SELECT 1 FROM shop").fetchone()  # and the database still opens
 
 
@@ -269,3 +269,20 @@ def test_v5_keeps_an_order_32_made_through_a_session(tmp_path):
     c.close()
     db.migrate(p)
     assert db.connect(p).execute("SELECT count(*) FROM purchase WHERE id=32").fetchone()[0] == 1
+
+
+def test_v6_reopens_a_session_left_approved(tmp_path):
+    p = str(tmp_path / "v5.db")
+    c = db.connect(p)
+    shop = c.execute("SELECT id FROM shop").fetchone()[0]
+    c.execute(
+        "INSERT INTO order_session(id,shop_id,state,started_at,draft_json,approved_at,"
+        "approved_total_p) VALUES (1,?,'approved','2027-01-01','{}','2027-01-01',500)",
+        (shop,),
+    )
+    c.execute("UPDATE setting SET value='5' WHERE key='schema_version'")
+    c.commit()
+    c.close()
+    assert db.migrate(p) is True
+    row = db.connect(p).execute("SELECT state, approved_total_p FROM order_session").fetchone()
+    assert (row[0], row[1]) == ("open", None)

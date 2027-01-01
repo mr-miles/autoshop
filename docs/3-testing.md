@@ -56,9 +56,9 @@ The app is ready when all 14 user flows below succeed and every detailed test pa
 
 1. A person asks for the Sainsbury’s order to be prepared.
 2. They answer questions about unclear items only.
-3. They check the items and total, then approve.
+3. They check the items and total, then agree.
 
-**Succeeds when** the order at the shop matches what they approved, and the list and history are up to date without any extra work.
+**Succeeds when** the order at the shop matches what they agreed, and the list and history are up to date without any extra work.
 
 ### FLOW-6: Choosing between similar products
 
@@ -70,10 +70,10 @@ The app is ready when all 14 user flows below succeed and every detailed test pa
 
 ### FLOW-7: Changing their mind
 
-1. A person approves an order, then remembers another item.
+1. A person agrees an order, then remembers another item.
 2. They add it before the shop’s deadline.
 
-**Succeeds when** they are asked to approve the new total, and the history shows one order, not two.
+**Succeeds when** they are shown the new total, and the history shows one order, not two.
 
 ### FLOW-8: An order that is never finished
 
@@ -208,16 +208,16 @@ Each test is named after its requirement. M marks a manual test.
 | ORD-4 | Choose a product with and without “remember” | Only the first choice creates a rule |
 | ORD-5 | Record 3 at £12.75 for a line | Quantity 3 and line price £12.75 are stored exactly |
 | ORD-6 | Prepare a Riverford order of £6.50 with a £20 minimum | A warning gives the minimum and the £13.50 shortfall |
-| ORD-7a | Submit without approval | It is refused, and nothing is saved |
-| ORD-7b | Approve, change a quantity, then submit | It is refused until the new total is approved |
-| ORD-7c | Submit a total that differs from the approved one | It is refused |
-| ORD-8a | Submit an approved order | The purchase, both lists, pauses and frequencies are all updated |
+| ORD-7a | Submit with a line that has no price, or no pack | It is refused, and nothing is saved |
+| ORD-7b | Submit 1 pack of 1 against a need of 12 | It is refused (`amount_check`) unless the person confirms |
+| ORD-7c | Submit a total that differs from the lines plus delivery less discount | It is refused |
+| ORD-8a | Submit a valid order | The purchase, both lists, pauses and frequencies are all updated |
 | ORD-8b | Force a failure halfway through saving | None of them has changed |
 | ORD-8c | Remove rice during a Sainsbury’s order, submit it, then start the next Sainsbury’s order | Rice is paused once the order is submitted, with no extra step. It is suggested again in the next order if it is still due. |
 | ORD-9 | Abandon a session with changes made | Matched items are waiting again, and the shop’s list is as it was, apart from changes people made themselves |
 | ORD-10 | Mark a line unavailable, then submit | The item is still on the list it came from |
 | ORD-11 | Send the same submission twice | One purchase exists, and both replies are the same |
-| ORD-12 | Reopen a submitted order, add a line, approve and submit | One purchase exists, with the new line and total |
+| ORD-12 | Reopen a submitted order, add a line and submit | One purchase exists, with the new line and total |
 | ORD-13a | Accept one product for “sausages”, then submit | The waiting item closes, and links to the product ordered |
 | ORD-13b | Accept two products for “something for pudding” | Both are in the order, linked to the one waiting item |
 | ORD-13c | Accept nothing for a waiting item, then submit | It is still waiting, and is offered in the next shop’s session |

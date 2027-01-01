@@ -1,4 +1,4 @@
-"""Ordering sessions (ORD-*): start, edit, approve, submit, abandon."""
+"""Ordering sessions (ORD-*): start, edit, submit, abandon."""
 
 import hashlib
 import json
@@ -8,7 +8,7 @@ from datetime import date
 from . import db, packs, suggestions
 from .db import ApiError
 
-LIVE = ("open", "approved")
+LIVE = ("open",)
 
 
 def _row(conn, table, id_, what):
@@ -74,7 +74,7 @@ def shape(v, detail="full", only=None):
     no_price = [ln["id"] for ln in live if ln["price_p"] is None]
     no_pack = [ln["id"] for ln in live if not ln["pack_amount"]]
     if detail == "summary":
-        keys = ("id", "version", "state", "shop", "basket_total_p", "approved_total_p")
+        keys = ("id", "version", "state", "shop", "basket_total_p")
         out = {k: v[k] for k in keys}
         out.update(
             warnings=v["warnings"],
@@ -171,7 +171,6 @@ def view(conn, session_id):
             "amend_rule": shop["amend_rule"],
         },
         "basket_total_p": total,
-        "approved_total_p": s["approved_total_p"],
         "warnings": warnings,
         "lines": lines,
         "waiting": [],
@@ -310,12 +309,8 @@ def _live(conn, session_id):
 
 
 def _touch(conn, s, actor="claude"):
-    """Any change bumps the version and cancels an approval (ORD-7b)."""
-    conn.execute(
-        "UPDATE order_session SET version=version+1, state='open', approved_at=NULL, "
-        "approved_total_p=NULL WHERE id=?",
-        (s["id"],),
-    )
+    """Any change bumps the version, so a reader can tell the order moved on."""
+    conn.execute("UPDATE order_session SET version=version+1 WHERE id=?", (s["id"],))
 
 
 def _check_version(s, version):
@@ -500,22 +495,26 @@ def edit_lines(conn, session_id, edits=(), adds=(), version=None, asked=False, a
     return view(conn, session_id)
 
 
-def approve(conn, session_id, person_id, total_p, version=None, confirm_amounts=False):
-    s = _live(conn, session_id)
-    _check_version(s, version)
-    current = _basket_total(conn, session_id)
-    missing = [
-        ln["id"]
-        for ln in view(conn, session_id)["lines"]
-        if ln["state"] in ("ready", "in_basket") and not ln["pack_amount"]
-    ]
-    if missing:
-        raise ApiError(
-            409,
+def check_ready(conn, session_id, confirm_amounts=False):
+    """What must be true before an order is recorded: every line priced, with its pack, and buying
+    roughly what is needed. Raises on the first kind of problem, listing the lines."""
+    lines = [ln for ln in view(conn, session_id)["lines"] if ln["state"] in ("ready", "in_basket")]
+    if not lines:
+        raise ApiError(409, "empty_order", "There are no lines to order.")
+    for code, msg, bad in (
+        (
+            "price_missing",
+            "Every line needs its price_p (for the whole line) from the shop's basket.",
+            [ln["id"] for ln in lines if ln["price_p"] is None],
+        ),
+        (
             "pack_missing",
             "Every line needs the pack it is bought in (unit_size, pack_unit, units_per_pack).",
-            {"line_ids": missing},
-        )
+            [ln["id"] for ln in lines if not ln["pack_amount"]],
+        ),
+    ):
+        if bad:
+            raise ApiError(409, code, msg, {"line_ids": bad})
     odd = [
         {
             "line_id": ln["id"],
@@ -523,9 +522,8 @@ def approve(conn, session_id, person_id, total_p, version=None, confirm_amounts=
             "needed_amount": ln["needed_amount"],
             "amount": ln["amount"],
         }
-        for ln in view(conn, session_id)["lines"]
-        if ln["state"] in ("ready", "in_basket")
-        and ln["needed_amount"]
+        for ln in lines
+        if ln["needed_amount"]
         and ln["amount"]
         and not 0.5 <= ln["amount"] / ln["needed_amount"] <= 2
     ]
@@ -534,34 +532,9 @@ def approve(conn, session_id, person_id, total_p, version=None, confirm_amounts=
             409,
             "amount_check",
             "These lines buy much more or less than is needed. Check the pack sizes and "
-            "quantities; if they are right, approve again with confirm_amounts=true.",
+            "quantities; if they are right, submit again with confirm_amounts=true.",
             {"lines": odd},
         )
-    if total_p != current:
-        raise ApiError(
-            409,
-            "approval_out_of_date",
-            "The basket total differs from the total approved.",
-            {"approved_p": total_p, "current_p": current},
-        )
-    with db.tx(conn):
-        conn.execute(
-            "UPDATE order_session SET state='approved', approved_at=?, approved_total_p=?,"
-            " version=version+1 WHERE id=?",
-            (db.now(), total_p, session_id),
-        )
-        db.log(
-            conn,
-            actor="claude",
-            person_id=person_id,
-            phase="ordering",
-            session_id=session_id,
-            kind="approved",
-            record_type="order_session",
-            record_id=session_id,
-            after={"total_p": total_p},
-        )
-    return view(conn, session_id)
 
 
 def abandon(conn, session_id):
@@ -594,6 +567,7 @@ def submit(
     discount_p=0,
     today=None,
     idempotency_key=None,
+    confirm_amounts=False,
 ):
     body = {
         "session": session_id,
@@ -621,8 +595,9 @@ def submit(
             ]
         )
         return {"purchase_id": pid, "repeat": True}
-    if s["state"] != "approved":
-        raise ApiError(409, "not_approved", "A person must approve the items and total first.")
+    if s["state"] != "open":
+        raise ApiError(409, "not_found", "Session is closed.")
+    check_ready(conn, session_id, confirm_amounts)
     basket = _basket_total(conn, session_id)
     if basket + delivery_p - discount_p != total_p:
         raise ApiError(
@@ -630,13 +605,6 @@ def submit(
             "total_mismatch",
             "Lines plus delivery less discount must equal the total.",
             {"computed_p": basket + delivery_p - discount_p, "submitted_p": total_p},
-        )
-    if total_p != s["approved_total_p"]:
-        raise ApiError(
-            409,
-            "approval_out_of_date",
-            "The total differs from the approved total.",
-            {"approved_p": s["approved_total_p"], "current_p": total_p},
         )
     today = today or date.today()
     amends = s["amends_purchase_id"]
