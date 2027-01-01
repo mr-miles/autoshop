@@ -14,7 +14,7 @@ from pydantic import BaseModel
 from . import catalog, db, importer, purchases, sessions, suggestions
 from .db import ApiError
 
-VERSION = "0.1.3"
+VERSION = "0.1.4"
 MIN_KEY_LEN = 32
 
 
@@ -167,6 +167,12 @@ TOOLS = {
         "Close a session without ordering",
         "The shop's list is left as it was.",
     ),
+    "reopen": (
+        "reopen_order",
+        "Change an order that is submitted but not finalised",
+        "Starts a session holding the order's lines. Edit, get approval and submit_order "
+        "again: that updates the same order. Refused once the order is finalised.",
+    ),
     "list_purchases": (
         "get_history",
         "List purchases",
@@ -227,7 +233,8 @@ chat, call record_approval with that total. Never approve for them. Any later ch
 the approval, so confirm the new total.
 5. The person places the order. Then submit_order with the shop's order number, delivery date, \
 delivery_p, discount_p and the same total_p, with a unique idempotency-key (repeats are safe).
-6. If the person gives up, abandon_order.
+6. If the person gives up, abandon_order. To change an order already submitted but not \
+finalised, reopen_order, edit, get approval again, then submit_order: it updates that order.
 
 After delivery: get_history with state=placed lists orders with no final prices. Read the \
 order page or receipt, then finalise_order, marking price_changed, substituted or missing \
@@ -334,6 +341,10 @@ def create_app(
     @app.post(f"{r}/sessions/{{sid}}/abandon", dependencies=guard)
     def abandon(sid: int, conn=Depends(conn_dep)):
         return sessions.abandon(conn, sid)
+
+    @app.post(f"{r}/purchases/{{pid}}/reopen", status_code=201, dependencies=guard)
+    def reopen(pid: int, conn=Depends(conn_dep)):
+        return sessions.reopen(conn, pid)
 
     @app.get(f"{r}/purchases", dependencies=guard)
     def list_purchases(

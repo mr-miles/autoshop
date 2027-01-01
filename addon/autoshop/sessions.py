@@ -101,6 +101,7 @@ def view(conn, session_id):
         "lines": lines,
         "waiting": [],
         "questions_asked": s["questions_asked"],
+        "amends_purchase_id": s["amends_purchase_id"],
     }
 
 
@@ -142,6 +143,68 @@ def start(conn, shop_id, today, person_id=None, actor="claude"):
     out = view(conn, sid)
     out["needs_product"] = needs
     return out
+
+
+def reopen(conn, purchase_id, person_id=None):
+    """ORD-12: change a submitted order until its prices are final.
+
+    Starts a session holding the order's lines. Submitting it again rewrites that purchase
+    instead of creating a second one.
+    """
+    p = conn.execute("SELECT * FROM purchase WHERE id=?", (purchase_id,)).fetchone()
+    if not p:
+        raise ApiError(404, "not_found", f"Purchase {purchase_id} not found")
+    if p["source"] != "order" or p["state"] != "placed":
+        raise ApiError(
+            409,
+            "order_not_editable",
+            "Only an order that has been placed and not yet finalised can be changed.",
+            {"state": p["state"], "source": p["source"]},
+        )
+    live = conn.execute(
+        "SELECT id FROM order_session WHERE shop_id=? AND state IN ('open','approved')",
+        (p["shop_id"],),
+    ).fetchone()
+    if live:
+        raise ApiError(
+            409,
+            "session_already_open",
+            "A session is already open for this shop.",
+            {"session_id": live["id"]},
+        )
+    with db.tx(conn):
+        cur = conn.execute(
+            "INSERT INTO order_session(shop_id,state,started_by,started_at,draft_json,"
+            "amends_purchase_id) VALUES (?,?,?,?,?,?)",
+            (
+                p["shop_id"],
+                "open",
+                person_id,
+                db.now(),
+                json.dumps({"suggestions": [], "waiting": [], "needs_product": []}),
+                purchase_id,
+            ),
+        )
+        sid = cur.lastrowid
+        for ln in conn.execute(
+            "SELECT * FROM purchase_line WHERE purchase_id=? ORDER BY id", (purchase_id,)
+        ):
+            conn.execute(
+                "INSERT INTO session_line(session_id,item_id,product_id,quantity,price_p,state,"
+                "was_in_draft) VALUES (?,?,?,?,?,'in_basket',0)",
+                (sid, ln["item_id"], ln["product_id"], ln["quantity"], ln["checkout_price_p"]),
+            )
+        db.log(
+            conn,
+            actor="claude",
+            person_id=person_id,
+            phase="ordering",
+            session_id=sid,
+            kind="reopened",
+            record_type="purchase",
+            record_id=purchase_id,
+        )
+    return view(conn, sid)
 
 
 def _live(conn, session_id):
@@ -367,8 +430,13 @@ def submit(
             return json.loads(k["response_json"])
     s = _row(conn, "order_session", session_id, "Session")
     if s["state"] == "submitted":
-        p = conn.execute("SELECT id FROM purchase WHERE session_id=?", (session_id,)).fetchone()
-        return {"purchase_id": p["id"], "repeat": True}
+        pid = (
+            s["amends_purchase_id"]
+            or conn.execute("SELECT id FROM purchase WHERE session_id=?", (session_id,)).fetchone()[
+                "id"
+            ]
+        )
+        return {"purchase_id": pid, "repeat": True}
     if s["state"] != "approved":
         raise ApiError(409, "not_approved", "A person must approve the items and total first.")
     basket = _basket_total(conn, session_id)
@@ -387,22 +455,47 @@ def submit(
             {"approved_p": s["approved_total_p"], "current_p": total_p},
         )
     today = today or date.today()
+    amends = s["amends_purchase_id"]
     with db.tx(conn):
-        cur = conn.execute(
-            "INSERT INTO purchase(shop_id,source,session_id,shop_order_no,bought_on,state,delivery_p,"
-            "discount_p,checkout_total_p) VALUES (?,?,?,?,?,'placed',?,?,?)",
-            (
-                s["shop_id"],
-                "order",
-                session_id,
-                shop_order_no,
-                bought_on,
-                delivery_p,
-                discount_p,
-                total_p,
-            ),
-        )
-        pid = cur.lastrowid
+        before_items = set()
+        if amends:
+            old = conn.execute("SELECT state FROM purchase WHERE id=?", (amends,)).fetchone()
+            if old["state"] != "placed":
+                raise ApiError(
+                    409,
+                    "order_not_editable",
+                    "That order has been finalised, so it can no longer be changed.",
+                )
+            before_items = {
+                r[0]
+                for r in conn.execute(
+                    "SELECT item_id FROM purchase_line WHERE purchase_id=? AND item_id IS NOT NULL",
+                    (amends,),
+                )
+            }
+            conn.execute(
+                "UPDATE purchase SET shop_order_no=?, bought_on=?, delivery_p=?, discount_p=?,"
+                " checkout_total_p=?, version=version+1 WHERE id=?",
+                (shop_order_no, bought_on, delivery_p, discount_p, total_p, amends),
+            )
+            conn.execute("DELETE FROM purchase_line WHERE purchase_id=?", (amends,))
+            pid = amends
+        else:
+            cur = conn.execute(
+                "INSERT INTO purchase(shop_id,source,session_id,shop_order_no,bought_on,state,"
+                "delivery_p,discount_p,checkout_total_p) VALUES (?,?,?,?,?,'placed',?,?,?)",
+                (
+                    s["shop_id"],
+                    "order",
+                    session_id,
+                    shop_order_no,
+                    bought_on,
+                    delivery_p,
+                    discount_p,
+                    total_p,
+                ),
+            )
+            pid = cur.lastrowid
         bought_items, lines_n, removed_items = set(), 0, []
         for ln in conn.execute(
             "SELECT * FROM session_line WHERE session_id=?", (session_id,)
@@ -451,7 +544,7 @@ def submit(
             "UPDATE order_session SET state='submitted', ended_at=? WHERE id=?",
             (db.now(), session_id),
         )
-        for item_id in bought_items:
+        for item_id in bought_items | before_items:
             suggestions.recalculate_frequency(conn, item_id, today)
         suggestions.refresh(conn, today)
         db.log(
@@ -459,7 +552,7 @@ def submit(
             actor="claude",
             phase="ordering",
             session_id=session_id,
-            kind="submitted",
+            kind="amended" if amends else "submitted",
             record_type="purchase",
             record_id=pid,
             after=body,

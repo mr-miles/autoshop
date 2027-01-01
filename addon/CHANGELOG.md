@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.4
+- Add reopen_order (POST /purchases/{id}/reopen): change a submitted order until its prices are finalised. Edit the lines, approve again and submit: the same order is updated, not duplicated.
+
 ## 0.1.3
 - /api/v1/openapi.json needs no key, like /health, so the connector needs only one key setting.
 

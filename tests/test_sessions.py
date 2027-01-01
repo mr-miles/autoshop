@@ -169,3 +169,81 @@ class Order(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Reopen(unittest.TestCase):  # ORD-12
+    def placed(self):
+        c, shop = world()
+        s = sessions.start(c, shop, TODAY)
+        for ln in s["lines"]:
+            sessions.set_line(c, s["id"], ln["id"], price_p=300)
+        sessions.approve(c, s["id"], 1, 600)
+        r = sessions.submit(
+            c, s["id"], shop_order_no="A1", bought_on="2027-01-04", total_p=600, today=TODAY
+        )
+        return c, shop, r["purchase_id"]
+
+    def test_reopen_change_and_submit_updates_same_order(self):
+        c, shop, pid = self.placed()
+        s = sessions.reopen(c, pid)
+        self.assertEqual(s["amends_purchase_id"], pid)
+        self.assertEqual(len(s["lines"]), 2)
+        self.assertEqual(s["basket_total_p"], 600)
+        sessions.add_line(c, s["id"], 10, quantity=1, price_p=250)
+        sessions.set_line(c, s["id"], s["lines"][1]["id"], state="dropped")
+        s = sessions.view(c, s["id"])
+        sessions.approve(c, s["id"], 1, 550)
+        r = sessions.submit(
+            c,
+            s["id"],
+            shop_order_no="A1",
+            bought_on="2027-01-05",
+            total_p=550,
+            today=TODAY,
+            idempotency_key="k",
+        )
+        self.assertEqual(r["purchase_id"], pid)
+        n = c.execute("SELECT count(*) FROM purchase WHERE source='order'").fetchone()[0]
+        self.assertEqual(n, 1)
+        p = c.execute("SELECT * FROM purchase WHERE id=?", (pid,)).fetchone()
+        self.assertEqual(
+            (p["bought_on"], p["checkout_total_p"], p["version"]), ("2027-01-05", 550, 2)
+        )
+        self.assertEqual(
+            c.execute("SELECT count(*) FROM purchase_line WHERE purchase_id=?", (pid,)).fetchone()[
+                0
+            ],
+            2,
+        )
+        self.assertEqual(
+            sessions.submit(  # repeat is safe
+                c,
+                s["id"],
+                shop_order_no="A1",
+                bought_on="2027-01-05",
+                total_p=550,
+                today=TODAY,
+                idempotency_key="k",
+            )["purchase_id"],
+            pid,
+        )
+
+    def test_abandoned_amendment_leaves_order_alone(self):
+        c, shop, pid = self.placed()
+        s = sessions.reopen(c, pid)
+        sessions.set_line(c, s["id"], s["lines"][0]["id"], quantity=5)
+        sessions.abandon(c, s["id"])
+        q = c.execute("SELECT quantity FROM purchase_line WHERE purchase_id=?", (pid,)).fetchall()
+        self.assertEqual([r[0] for r in q], [1, 1])
+
+    def test_refused_when_session_open_or_order_final(self):
+        c, shop, pid = self.placed()
+        s = sessions.reopen(c, pid)
+        with self.assertRaises(db.ApiError) as e:
+            sessions.reopen(c, pid)
+        self.assertEqual(e.exception.code, "session_already_open")
+        sessions.abandon(c, s["id"])
+        c.execute("UPDATE purchase SET state='final' WHERE id=?", (pid,))
+        with self.assertRaises(db.ApiError) as e:
+            sessions.reopen(c, pid)
+        self.assertEqual(e.exception.code, "order_not_editable")
