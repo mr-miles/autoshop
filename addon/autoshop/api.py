@@ -123,6 +123,7 @@ def create_app(
     key = claude_key or os.environ.get("AUTOSHOP_CLAUDE_KEY", "")
     if len(key) < MIN_KEY_LEN:
         raise ValueError(f"The Claude key must be at least {MIN_KEY_LEN} characters.")
+    db.migrate(db_path)  # QUAL-6: back up, upgrade, or restore
     db.connect(db_path).close()  # create the schema once
     app = FastAPI(title="Autoshop", version=VERSION)
 
