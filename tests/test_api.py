@@ -110,7 +110,7 @@ def test_import_over_http(client):
         pytest.skip("household workbook not present")
     with open(path, "rb") as f:
         r = client.post("/api/v1/imports/history", headers=H, content=f.read())
-    assert r.status_code == 200 and r.json()["orders_imported"] == 32
+    assert r.status_code == 200 and r.json()["orders_imported"] == 31
     assert client.post("/api/v1/imports/history", headers=H, content=b"").status_code == 400
 
 
@@ -183,3 +183,57 @@ def test_link_product_body_is_optional(client):
     spec = client.get("/api/v1/openapi.json").json()
     op = spec["paths"]["/api/v1/items/{iid}/products/{pid}"]["put"]
     assert not op["requestBody"].get("required")
+
+
+def test_multipack_sizes_units_and_mismatch(client):
+    s = client.get("/api/v1/shops", headers=H).json()["shops"][0]["id"]
+    cola = client.post("/api/v1/items", headers=H, json={"name": "cola", "base_unit": "ml"}).json()[
+        "id"
+    ]
+    eggs = client.post(
+        "/api/v1/items", headers=H, json={"name": "eggs", "base_unit": "each"}
+    ).json()["id"]
+    p = client.post(
+        "/api/v1/products",
+        headers=H,
+        json={
+            "shop_id": s,
+            "name": "Cola 6 x 330ml",
+            "unit_size": 330,
+            "pack_unit": "ml",
+            "units_per_pack": 6,
+        },
+    ).json()
+    assert p["base_amount"] == 1980 and p["units_per_pack"] == 6
+    two_l = client.post(
+        "/api/v1/products",
+        headers=H,
+        json={"shop_id": s, "name": "Milk 2L", "unit_size": 2, "pack_unit": "l"},
+    ).json()
+    assert two_l["base_amount"] == 2000
+    bad = client.put(f"/api/v1/items/{eggs}/products/{p['id']}", headers=H)
+    assert bad.status_code == 409 and bad.json()["error"]["code"] == "unit_mismatch"
+    assert client.put(f"/api/v1/items/{cola}/products/{p['id']}", headers=H).status_code == 200
+    clash = client.post(
+        "/api/v1/products",
+        headers=H,
+        json={"shop_id": s, "name": "x", "unit_size": 1, "pack_unit": "l", "base_amount": 5},
+    )
+    assert clash.status_code == 400
+    # two 6-packs: 2 packs, 12 cans, 3960 ml
+    sid = client.post("/api/v1/sessions", headers=H, json={"shop_id": s}).json()["id"]
+    v = client.post(
+        f"/api/v1/sessions/{sid}/lines",
+        headers=H,
+        json={"product_id": p["id"], "quantity": 2, "price_p": 500},
+    ).json()
+    line = v["lines"][-1]
+    assert (line["quantity"], line["unit_count"], line["pack"]) == (2, 12, "6 x 330 ml")
+    client.post(f"/api/v1/sessions/{sid}/approve", headers=H, json={"person_id": 1, "total_p": 500})
+    r = client.post(
+        f"/api/v1/sessions/{sid}/submit",
+        headers=H,
+        json={"shop_order_no": "Z1", "bought_on": "2027-01-05", "total_p": 500},
+    ).json()
+    pl = client.get(f"/api/v1/purchases/{r['purchase_id']}", headers=H).json()["lines"][0]
+    assert (pl["quantity"], pl["unit_count"], pl["base_amount"]) == (2, 12, 3960)

@@ -8,9 +8,61 @@ import sqlite3
 from datetime import UTC, datetime
 
 SCHEMA = os.path.join(os.path.dirname(__file__), "schema.sql")
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
+
+
 # version -> SQL or callable(conn) that upgrades a database from (version - 1) to version
-MIGRATIONS: dict = {}
+def _v2(conn):
+    """Pack sizes (units per pack, units bought). Also removes order 32, which the first import
+    recorded as placed although it never was: it was dated in the future."""
+    from datetime import date
+
+    from . import suggestions
+
+    for stmt in (
+        "ALTER TABLE product ADD COLUMN unit_size REAL",
+        "ALTER TABLE product ADD COLUMN pack_unit TEXT",
+        "ALTER TABLE product ADD COLUMN units_per_pack REAL NOT NULL DEFAULT 1",
+        "ALTER TABLE purchase_line ADD COLUMN unit_count REAL",
+        "UPDATE purchase_line SET unit_count = quantity",
+    ):
+        conn.execute(stmt)
+    p = conn.execute(
+        "SELECT * FROM purchase WHERE id=32 AND source='import' AND state='placed'"
+    ).fetchone()
+    if not p:  # a different database, or already done
+        return
+    items = [
+        r[0]
+        for r in conn.execute(
+            "SELECT DISTINCT item_id FROM purchase_line WHERE purchase_id=32 AND item_id IS NOT NULL"
+        )
+    ]
+    lines = conn.execute("SELECT count(*) FROM purchase_line WHERE purchase_id=32").fetchone()[0]
+    conn.execute(
+        "DELETE FROM missed_item WHERE after_purchase_id=32 OR purchase_line_id IN"
+        " (SELECT id FROM purchase_line WHERE purchase_id=32)"
+    )
+    conn.execute("UPDATE receipt SET for_purchase_id=NULL WHERE for_purchase_id=32")
+    conn.execute("DELETE FROM purchase_line WHERE purchase_id=32")
+    conn.execute("DELETE FROM purchase WHERE id=32")
+    log(
+        conn,
+        actor="rules",
+        phase="history",
+        kind="deleted",
+        record_type="purchase",
+        record_id=32,
+        before={"state": "placed", "source": "import", "bought_on": p["bought_on"], "lines": lines},
+    )
+    today = date.today()
+    for item_id in items:  # frequencies had counted its lines
+        suggestions.recalculate_frequency(conn, item_id, today)
+    suggestions.refresh(conn, today)
+
+
+MIGRATIONS: dict = {2: _v2}
+
 SHOPS = [
     ("Sainsbury's", "online"),
     ("Riverford", "online"),

@@ -60,6 +60,7 @@ def load(conn, path, today=None, app_start=None):
         "orders_imported": 0,
         "orders_already_there": 0,
         "orders_rejected": [],
+        "orders_not_yet_delivered": [],
         "lines": 0,
         "items": 0,
         "products": 0,
@@ -150,8 +151,15 @@ def load(conn, path, today=None, app_start=None):
         ).fetchone():
             report["orders_already_there"] += 1
             continue
+        if (
+            meta["date"] > today.isoformat()
+        ):  # not delivered yet, and the sheet cannot say it was placed
+            report["orders_not_yet_delivered"].append(
+                {"shop": shop, "order_no": no, "date": meta["date"]}
+            )
+            continue
         one_off = meta["type"] != "Home"
-        state = "placed" if meta["date"] > today.isoformat() else "final"
+        state = "final"
         with db.tx(conn):
             pid = conn.execute(
                 "INSERT INTO purchase(shop_id,source,shop_order_no,bought_on,is_one_off,label,state,"
@@ -167,7 +175,7 @@ def load(conn, path, today=None, app_start=None):
                     meta["delivery"],
                     meta["discount"],
                     meta["total"],
-                    meta["total"] if state == "final" else None,
+                    meta["total"],
                 ),
             ).lastrowid
             for ln in lines:
@@ -185,7 +193,7 @@ def load(conn, path, today=None, app_start=None):
                 ).fetchone()[0]
                 conn.execute(
                     "INSERT INTO purchase_line(purchase_id,item_id,product_id,name_as_sold,quantity,"
-                    "base_amount,checkout_price_p,final_price_p) VALUES (?,?,?,?,?,?,?,?)",
+                    "base_amount,unit_count,checkout_price_p,final_price_p) VALUES (?,?,?,?,?,?,?,?,?)",
                     (
                         pid,
                         item_id,
@@ -193,8 +201,9 @@ def load(conn, path, today=None, app_start=None):
                         ln["name"],
                         ln["qty"],
                         ln["qty"] * base if base else None,
+                        ln["qty"],
                         ln["price"],
-                        ln["price"] if state == "final" else None,
+                        ln["price"],
                     ),
                 )
                 report["lines"] += 1

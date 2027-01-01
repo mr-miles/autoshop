@@ -92,8 +92,61 @@ def patch_item(conn, item_id, version, actor="claude", **fields):
     return dict(_item(conn, item_id))
 
 
-def add_product(conn, shop_id, name, shop_code=None, base_amount=None, actor="claude"):
-    """PROD-8: recognise by shop code first, then by name among products with no code."""
+# unit -> (base unit it measures, how many of that base unit it holds)
+UNITS = {
+    "g": ("g", 1),
+    "kg": ("g", 1000),
+    "ml": ("ml", 1),
+    "cl": ("ml", 10),
+    "l": ("ml", 1000),
+    "each": ("each", 1),
+}
+
+
+def pack_fields(base_amount, unit_size, pack_unit, units_per_pack):
+    """Work out the whole pack in base units from the size of one unit and how many there are."""
+    if unit_size is None and pack_unit is None:
+        if units_per_pack not in (None, 1) and base_amount is None:
+            raise ApiError(
+                400, "invalid_request", "units_per_pack needs unit_size and pack_unit too."
+            )
+        return base_amount, None, None, units_per_pack or 1
+    if unit_size is None or pack_unit is None:
+        raise ApiError(400, "invalid_request", "Send unit_size and pack_unit together.")
+    if pack_unit not in UNITS:
+        raise ApiError(400, "invalid_request", f"pack_unit must be one of {', '.join(UNITS)}.")
+    per = units_per_pack or 1
+    if unit_size <= 0 or per <= 0:
+        raise ApiError(400, "invalid_request", "Sizes and counts must be positive.")
+    whole = unit_size * UNITS[pack_unit][1] * per
+    if base_amount is not None and abs(base_amount - whole) > 1e-6 * whole:
+        raise ApiError(
+            400,
+            "invalid_request",
+            "base_amount does not match unit_size x units_per_pack. Leave base_amount out.",
+            {"computed_base_amount": whole, "base_amount": base_amount},
+        )
+    return whole, unit_size, pack_unit, per
+
+
+def add_product(
+    conn,
+    shop_id,
+    name,
+    shop_code=None,
+    base_amount=None,
+    unit_size=None,
+    pack_unit=None,
+    units_per_pack=None,
+    actor="claude",
+):
+    """PROD-8: recognise by shop code first, then by name among products with no code.
+
+    Pack size (PROD-5): send unit_size and pack_unit (and units_per_pack for a multipack), for
+    example 330 ml x 6. base_amount is then worked out. Sending them for a product that exists
+    already updates its pack size.
+    """
+    pack = pack_fields(base_amount, unit_size, pack_unit, units_per_pack)
     with db.tx(conn):
         if shop_code:
             p = conn.execute(
@@ -112,6 +165,7 @@ def add_product(conn, shop_id, name, shop_code=None, base_amount=None, actor="cl
                         before={"name": p["name"]},
                         after={"name": name},
                     )
+                _set_pack(conn, p["id"], pack)
                 return dict(conn.execute("SELECT * FROM product WHERE id=?", (p["id"],)).fetchone())
         p = conn.execute(
             "SELECT * FROM product WHERE shop_id=? AND name=? AND shop_code IS NULL",
@@ -120,10 +174,12 @@ def add_product(conn, shop_id, name, shop_code=None, base_amount=None, actor="cl
         if p:
             if shop_code:
                 conn.execute("UPDATE product SET shop_code=? WHERE id=?", (shop_code, p["id"]))
+            _set_pack(conn, p["id"], pack)
             return dict(conn.execute("SELECT * FROM product WHERE id=?", (p["id"],)).fetchone())
         cur = conn.execute(
-            "INSERT INTO product(shop_id,shop_code,name,base_amount) VALUES (?,?,?,?)",
-            (shop_id, shop_code, name, base_amount),
+            "INSERT INTO product(shop_id,shop_code,name,base_amount,unit_size,pack_unit,"
+            "units_per_pack) VALUES (?,?,?,?,?,?,?)",
+            (shop_id, shop_code, name, *pack),
         )
         db.log(
             conn,
@@ -137,12 +193,31 @@ def add_product(conn, shop_id, name, shop_code=None, base_amount=None, actor="cl
         return dict(conn.execute("SELECT * FROM product WHERE id=?", (cur.lastrowid,)).fetchone())
 
 
+def _set_pack(conn, product_id, pack):
+    base, size, unit, per = pack
+    if base is None and unit is None:
+        return
+    conn.execute(
+        "UPDATE product SET base_amount=?, unit_size=?, pack_unit=?, units_per_pack=? WHERE id=?",
+        (base, size, unit, per, product_id),
+    )
+
+
 def link_product(conn, item_id, product_id, is_default=False, actor="claude"):
     """PROD-1/2: any number of products per item and shop, at most one default."""
     _item(conn, item_id)
     prod = conn.execute("SELECT * FROM product WHERE id=?", (product_id,)).fetchone()
     if not prod:
         raise ApiError(404, "not_found", f"Product {product_id} not found")
+    item = conn.execute("SELECT base_unit FROM item WHERE id=?", (item_id,)).fetchone()
+    if prod["pack_unit"] and UNITS[prod["pack_unit"]][0] != item["base_unit"]:
+        raise ApiError(
+            409,
+            "unit_mismatch",
+            f"This product is measured in {prod['pack_unit']} but the item is counted in "
+            f"{item['base_unit']}.",
+            {"pack_unit": prod["pack_unit"], "item_base_unit": item["base_unit"]},
+        )
     with db.tx(conn):
         if is_default:
             conn.execute(

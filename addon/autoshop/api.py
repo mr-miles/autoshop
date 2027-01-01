@@ -14,7 +14,7 @@ from pydantic import BaseModel
 from . import catalog, db, importer, purchases, sessions, suggestions
 from .db import ApiError
 
-VERSION = "0.1.6"
+VERSION = "0.1.7"
 MIN_KEY_LEN = 32
 
 
@@ -98,6 +98,9 @@ class NewProduct(BaseModel):
     name: str
     shop_code: str | None = None
     base_amount: float | None = None
+    unit_size: float | None = None
+    pack_unit: str | None = None
+    units_per_pack: float | None = None
 
 
 class LinkProduct(BaseModel):
@@ -117,6 +120,7 @@ class PurchaseLine(BaseModel):
     product_id: int | None = None
     quantity: float = 1
     base_amount: float | None = None
+    unit_count: float | None = None
     price_p: int | None = None
 
 
@@ -228,7 +232,10 @@ TOOLS = {
     "new_product": (
         "add_product",
         "Add a product found at a shop",
-        "Include the shop's code if it shows one. Returns the existing product if known.",
+        "Include the shop's code if it shows one. Returns the existing product if known. Give the "
+        "pack size as unit_size + pack_unit (g, kg, ml, cl, l, each), and units_per_pack for a "
+        "multipack: a 6-pack of 330 ml cans is unit_size 330, pack_unit ml, units_per_pack 6. "
+        "Leave base_amount out. Sending these for a known product corrects its size.",
     ),
     "link_product": (
         "link_product",

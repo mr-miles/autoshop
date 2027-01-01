@@ -19,16 +19,19 @@ def count(c, sql):
 def test_import_history_and_rerun():  # HIST-5a, HIST-5b
     c = db.connect()
     r = importer.load(c, SAMPLE, today=TODAY)
-    assert r["orders_imported"] == 32 and r["orders_rejected"] == []
-    assert count(c, "SELECT count(*) FROM purchase_line") == 555
+    assert r["orders_imported"] == 31 and r["orders_rejected"] == []
+    # the one dated after today was never delivered, so it is left out rather than "placed"
+    assert [o["date"] for o in r["orders_not_yet_delivered"]] == ["2027-01-04"]
+    assert count(c, "SELECT count(*) FROM purchase WHERE state='placed'") == 0
+    assert count(c, "SELECT count(*) FROM purchase_line") == 543
     for p in c.execute("SELECT * FROM purchase"):  # HIST-1
         lines = count(
             c, f"SELECT sum(checkout_price_p) FROM purchase_line WHERE purchase_id={p['id']}"
         )
         assert lines + p["delivery_p"] - p["discount_p"] == p["checkout_total_p"]
     again = importer.load(c, SAMPLE, today=TODAY)
-    assert again["orders_imported"] == 0 and again["orders_already_there"] == 32
-    assert count(c, "SELECT count(*) FROM purchase") == 32
+    assert again["orders_imported"] == 0 and again["orders_already_there"] == 31
+    assert count(c, "SELECT count(*) FROM purchase") == 31
 
 
 def test_changed_price_is_reported_not_saved(tmp_path):  # HIST-5c
@@ -42,7 +45,7 @@ def test_changed_price_is_reported_not_saved(tmp_path):  # HIST-5c
     c = db.connect()
     r = importer.load(c, str(path), today=TODAY)
     assert [o["order_no"] for o in r["orders_rejected"]] == [order_no]
-    assert r["orders_imported"] == 31
+    assert r["orders_imported"] == 30
 
 
 def test_sainsburys_history_ignored_until_app_in_use():  # PRED-6c

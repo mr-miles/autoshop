@@ -36,7 +36,10 @@ CREATE TABLE product (
   shop_id INTEGER NOT NULL REFERENCES shop(id),
   shop_code TEXT,
   name TEXT NOT NULL,
-  base_amount REAL,                    -- pack size in the item's base unit
+  base_amount REAL,                    -- whole pack, in the item's base unit (g, ml or each)
+  unit_size REAL,                      -- size of one unit in the pack, in pack_unit
+  pack_unit TEXT,                      -- g, kg, ml, cl, l or each
+  units_per_pack REAL NOT NULL DEFAULT 1, -- 6 for a 6-pack
   is_active INTEGER NOT NULL DEFAULT 1,
   UNIQUE (id, shop_id)
 );
@@ -198,6 +201,7 @@ CREATE TABLE purchase_line (
   name_as_sold TEXT NOT NULL,
   quantity REAL NOT NULL,
   base_amount REAL,                    -- total bought in base units, if known
+  unit_count REAL,                     -- individual units bought: quantity x units_per_pack
   checkout_price_p INTEGER,            -- line price at checkout
   final_price_p INTEGER,               -- line price charged
   result TEXT NOT NULL DEFAULT 'as_ordered' CHECK (result IN
