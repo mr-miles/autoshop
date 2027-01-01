@@ -27,6 +27,6 @@ To release: bump `version` in `pyproject.toml`, `addon/config.yaml`, `api.VERSIO
 `addon/CHANGELOG.md` entry (a test checks they agree), then `git tag vX.Y.Z && git push --tags`.
 The release workflow builds the `aarch64` image, pushes it to `ghcr.io`, and creates the release.
 After the first release, make the package public (GitHub, Packages, autoshop-aarch64, settings),
-or the Green cannot pull it. Update `addon/requirements.txt` with
-`uv export --no-dev --no-emit-project --no-hashes -o addon/requirements.txt` after changing
-dependencies (CI checks it).
+or the Green cannot pull it.
+`addon/requirements.txt` is generated from `uv.lock` by the release workflow and is not committed.
+To build the add-on image by hand, run `uv export --no-dev --no-emit-project --no-hashes -o addon/requirements.txt` first.
