@@ -114,10 +114,9 @@ def test_import_over_http(client):
     assert client.post("/api/v1/imports/history", headers=H, content=b"").status_code == 400
 
 
-def test_spec_needs_the_key_and_names_every_tool(client):
-    assert client.get("/api/v1/openapi.json").status_code == 401
+def test_spec_is_public_and_names_every_tool(client):
     assert client.get("/docs").status_code == 404
-    spec = client.get("/api/v1/openapi.json", headers=H).json()
+    spec = client.get("/api/v1/openapi.json").json()  # public, like /health
     ops = {
         op["operationId"]: (method, path)
         for path, item in spec["paths"].items()
@@ -151,7 +150,7 @@ def test_instructions_fit_the_bridge_limit_and_name_real_tools(client):
     import re
 
     assert len(api.INSTRUCTIONS) <= 2000
-    spec = client.get("/api/v1/openapi.json", headers=H).json()
+    spec = client.get("/api/v1/openapi.json").json()
     assert spec["info"]["description"] == api.INSTRUCTIONS
     ids = {op["operationId"] for item in spec["paths"].values() for op in item.values()}
     named = set(re.findall(r"\b([a-z]+(?:_[a-z]+)+)\b", api.INSTRUCTIONS))

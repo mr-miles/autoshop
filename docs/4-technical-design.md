@@ -396,6 +396,7 @@ The person headers are ignored on Claude’s key, so Claude cannot act as a pers
 
 - Amounts use the item’s base unit. Prices are in pence.
 - Lists return up to 100 records and a `next` value for the following page.
+- `GET /openapi.json` describes the API, with a named tool and description for each request, so that a generic OpenAPI-to-MCP bridge can serve as Claude's connector. Like `/health` it needs no key and holds no household data.
 - Requests that create or submit something accept an `Idempotency-Key` header. Repeating a request with the same key returns the first reply and changes nothing.
 - Each record has a `version`. A change must send the version it was based on, and is refused if someone else has changed the record since.
 - Every change is written to the change log with its caller.

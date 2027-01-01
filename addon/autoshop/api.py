@@ -14,7 +14,7 @@ from pydantic import BaseModel
 from . import catalog, db, importer, purchases, sessions, suggestions
 from .db import ApiError
 
-VERSION = "0.1.2"
+VERSION = "0.1.3"
 MIN_KEY_LEN = 32
 
 
@@ -249,7 +249,7 @@ def create_app(
         title="Autoshop",
         version=VERSION,
         description=INSTRUCTIONS,
-        openapi_url=None,  # served below, behind the key
+        openapi_url=None,  # served below, under /api/v1
         docs_url=None,
         redoc_url=None,
     )
@@ -281,7 +281,7 @@ def create_app(
     r = "/api/v1"
     guard = [Depends(auth)]
 
-    @app.get(f"{r}/openapi.json", dependencies=guard, include_in_schema=False)
+    @app.get(f"{r}/openapi.json", include_in_schema=False)  # like /health: no household data
     def spec():
         return app.openapi()
 

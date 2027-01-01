@@ -2,13 +2,13 @@
 
 Claude desktop starts a small program that turns the add-on's API into tools. We use
 [`api-mcp`](https://github.com/rosaldo/api-mcp) for this: one `.exe`, nothing else to install. It
-reads the add-on's OpenAPI description (`/api/v1/openapi.json`, served with the key) and makes one
+reads the add-on's OpenAPI description (`/api/v1/openapi.json`, public like `/health`; it holds no household data) and makes one
 tool per endpoint, named as in `addon/autoshop/api.py` (`start_order`, `record_approval`, ...).
 The PC must be on, and on the home network, while an order is being prepared.
 
 Tested with api-mcp v1.15.0 against the API on Linux, driving a full order cycle over MCP. Not yet
-tried on Windows with Claude desktop. Needs add-on 0.1.2 or later (earlier versions do not serve
-the spec).
+tried on Windows with Claude desktop. Needs add-on 0.1.3 or later (earlier versions do not serve
+the spec, or serve it only with the key).
 
 1. **Download** `api-mcp_v1.15.0_windows_amd64.exe` and `SHA256SUMS` from
    https://github.com/rosaldo/api-mcp/releases/tag/v1.15.0 and save the `.exe` as
@@ -33,13 +33,11 @@ the spec).
       "command": "C:\\Users\\<you>\\AppData\\Local\\Programs\\api-mcp\\api-mcp.exe",
       "args": [
         "--spec", "http://192.168.1.50:8100/api/v1/openapi.json",
-        "--spec-header", "Authorization=env:AUTOSHOP_SPEC_AUTH",
         "--base-url", "http://192.168.1.50:8100",
         "--auth", "bearer", "--bearer", "env:AUTOSHOP_KEY"
       ],
       "env": {
-        "AUTOSHOP_KEY": "<the claude_key from the add-on's configuration>",
-        "AUTOSHOP_SPEC_AUTH": "Bearer <the same key>"
+        "AUTOSHOP_KEY": "<the claude_key from the add-on's configuration>"
       }
     }
   }
