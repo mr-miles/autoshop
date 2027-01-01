@@ -2,7 +2,7 @@
 
 from datetime import date
 
-from . import db, suggestions
+from . import db, packs, suggestions
 from .db import ApiError
 
 
@@ -37,16 +37,19 @@ def list_purchases(conn, shop=None, item=None, state=None, limit=100, after=0):
     return {"purchases": rows[:limit], "next": nxt}
 
 
-def _per_pack(conn, ln):
-    """Units in each pack, taken from the product when the line does not say (1 if unknown)."""
-    r = (
-        conn.execute(
-            "SELECT units_per_pack FROM product WHERE id=?", (ln["product_id"],)
-        ).fetchone()
-        if ln.get("product_id")
-        else None
-    )
-    return r[0] if r else 1
+def _check_pack(conn, item_id, ln):
+    if item_id and ln.get("pack_unit"):
+        r = conn.execute("SELECT base_unit FROM item WHERE id=?", (item_id,)).fetchone()
+        packs.check_unit(ln["pack_unit"], r["base_unit"] if r else None)
+
+
+def _base_total(ln):
+    """Total in base units: the amount given, else packs x the pack size if one was given."""
+    if ln.get("base_amount") is not None:
+        return ln["base_amount"]
+    pack = packs.resolve(ln.get("unit_size"), ln.get("pack_unit"), ln.get("units_per_pack"))
+    q = ln.get("quantity", 1)
+    return q * pack if pack else q
 
 
 def line_total(lines):
@@ -106,12 +109,12 @@ def record(
         bought = set()
         for ln in lines:
             item_id = ln.get("item_id")
-            base = ln.get("base_amount")
-            if base is None:
-                base = ln.get("quantity", 1)
+            base = _base_total(ln)
+            _check_pack(conn, item_id, ln)
             conn.execute(
                 "INSERT INTO purchase_line(purchase_id,item_id,product_id,name_as_sold,quantity,"
-                "base_amount,units_per_pack,checkout_price_p,final_price_p) VALUES (?,?,?,?,?,?,?,?,?)",
+                "base_amount,unit_size,pack_unit,units_per_pack,checkout_price_p,final_price_p) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     pid,
                     item_id,
@@ -119,7 +122,9 @@ def record(
                     ln["name_as_sold"],
                     ln.get("quantity", 1),
                     base,
-                    ln.get("units_per_pack") or _per_pack(conn, ln),
+                    ln.get("unit_size"),
+                    ln.get("pack_unit"),
+                    ln.get("units_per_pack"),
                     ln.get("price_p"),
                     ln.get("price_p") if source != "order" else None,
                 ),
@@ -238,18 +243,21 @@ def finalise(conn, pid, *, total_p, lines=(), receipt_id=None, today=None, actor
         bought = set()
         for orig, rep in replacements:
             item_id = orig["item_id"] if orig else rep.get("item_id")
+            _check_pack(conn, item_id, rep)
             conn.execute(
                 "INSERT INTO purchase_line(purchase_id,item_id,product_id,name_as_sold,quantity,"
-                "base_amount,units_per_pack,final_price_p,result,replaces_line_id) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                "base_amount,unit_size,pack_unit,units_per_pack,final_price_p,result,"
+                "replaces_line_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     pid,
                     item_id,
                     rep.get("product_id"),
                     rep["name_as_sold"],
                     rep.get("quantity", 1),
-                    rep.get("base_amount", rep.get("quantity", 1)),
-                    rep.get("units_per_pack") or _per_pack(conn, rep),
+                    _base_total(rep),
+                    rep.get("unit_size"),
+                    rep.get("pack_unit"),
+                    rep.get("units_per_pack"),
                     rep.get("final_price_p"),
                     "added",
                     orig["id"] if orig else None,

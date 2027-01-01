@@ -105,10 +105,7 @@ CREATE TABLE product (
   shop_id INTEGER NOT NULL REFERENCES shop(id),
   shop_code TEXT,
   name TEXT NOT NULL,
-  base_amount REAL,                    -- whole pack, in the item's base unit (g, ml or each)
-  unit_size REAL,                      -- size of one unit in the pack, in pack_unit
-  pack_unit TEXT,                      -- g, kg, ml, cl, l or each
-  units_per_pack REAL NOT NULL DEFAULT 1, -- 6 for a 6-pack
+  base_amount REAL,                    -- pack size in the item's base unit, if known
   is_active INTEGER NOT NULL DEFAULT 1,
   UNIQUE (id, shop_id)
 );
@@ -156,7 +153,8 @@ CREATE TABLE suggestion (              -- an entry on a shop's list
   item_id INTEGER NOT NULL REFERENCES item(id),
   shop_id INTEGER NOT NULL REFERENCES shop(id),
   product_id INTEGER NOT NULL,         -- always something the shop sells
-  quantity REAL NOT NULL,              -- packs
+  quantity REAL NOT NULL,              -- packs, a first guess
+  needed_amount REAL,                  -- what is needed, in the item's base unit
   frequency_id INTEGER NOT NULL REFERENCES frequency(id),
   suggested_at TEXT NOT NULL,
   due_on TEXT NOT NULL,
@@ -222,7 +220,11 @@ CREATE TABLE session_line (
   waiting_item_id INTEGER REFERENCES waiting_item(id), -- from the waiting list
   item_id INTEGER REFERENCES item(id),
   product_id INTEGER REFERENCES product(id),
-  quantity REAL NOT NULL DEFAULT 1,
+  quantity REAL NOT NULL DEFAULT 1,    -- packs
+  needed_amount REAL,                  -- what is needed, in the item's base unit (12 cans)
+  unit_size REAL,                      -- the pack chosen: size of one unit ...
+  pack_unit TEXT,                      -- ... in g, kg, ml, cl, l or each ...
+  units_per_pack REAL,                 -- ... and units in each pack (6 for a 6-pack)
   price_p INTEGER,                     -- line price shown in the basket
   state TEXT NOT NULL CHECK (state IN
     ('ready','in_basket','unavailable','dropped')),
@@ -270,7 +272,9 @@ CREATE TABLE purchase_line (
   name_as_sold TEXT NOT NULL,
   quantity REAL NOT NULL,
   base_amount REAL,                    -- total bought in base units, if known
-  units_per_pack REAL,                 -- units in each pack when bought (6 for a 6-pack); units bought = quantity x this
+  unit_size REAL,                      -- size of one unit in the pack, in pack_unit
+  pack_unit TEXT,                      -- g, kg, ml, cl, l or each
+  units_per_pack REAL,                 -- units in each pack (6 for a 6-pack); NULL if not known
   checkout_price_p INTEGER,            -- line price at checkout
   final_price_p INTEGER,               -- line price charged
   result TEXT NOT NULL DEFAULT 'as_ordered' CHECK (result IN

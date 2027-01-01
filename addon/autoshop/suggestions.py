@@ -222,13 +222,14 @@ def refresh(conn, today, shop_ids=None):
                 amounts = [a for _, a in pts[-3:]] or [freq["usual_amount"]]
                 qty = predictor.suggested_quantity(amounts, prod["base_amount"])
                 conn.execute(
-                    "INSERT INTO suggestion(item_id,shop_id,product_id,quantity,frequency_id,"
-                    "suggested_at,due_on,inputs_json) VALUES (?,?,?,?,?,?,?,?)",
+                    "INSERT INTO suggestion(item_id,shop_id,product_id,quantity,needed_amount,"
+                    "frequency_id,suggested_at,due_on,inputs_json) VALUES (?,?,?,?,?,?,?,?,?)",
                     (
                         it["id"],
                         shop_id,
                         prod["id"],
                         qty,
+                        predictor.typical_amount(amounts),
                         freq["id"],
                         db.now(),
                         due_on.isoformat(),

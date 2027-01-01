@@ -27,6 +27,10 @@ class AddLine(BaseModel):
     quantity: float = 1
     price_p: int | None = None
     item_id: int | None = None
+    needed_amount: float | None = None
+    unit_size: float | None = None
+    pack_unit: str | None = None
+    units_per_pack: float | None = None
     version: int | None = None
     asked: bool = False
 
@@ -36,6 +40,10 @@ class PatchLine(BaseModel):
     quantity: float | None = None
     price_p: int | None = None
     state: str | None = None
+    needed_amount: float | None = None
+    unit_size: float | None = None
+    pack_unit: str | None = None
+    units_per_pack: float | None = None
     version: int | None = None
     asked: bool = False
 
@@ -46,6 +54,10 @@ class LineEdit(BaseModel):
     quantity: float | None = None
     price_p: int | None = None
     state: str | None = None
+    needed_amount: float | None = None
+    unit_size: float | None = None
+    pack_unit: str | None = None
+    units_per_pack: float | None = None
 
 
 class NewLine(BaseModel):
@@ -53,6 +65,10 @@ class NewLine(BaseModel):
     quantity: float = 1
     price_p: int | None = None
     item_id: int | None = None
+    needed_amount: float | None = None
+    unit_size: float | None = None
+    pack_unit: str | None = None
+    units_per_pack: float | None = None
 
 
 class EditLines(BaseModel):
@@ -98,9 +114,6 @@ class NewProduct(BaseModel):
     name: str
     shop_code: str | None = None
     base_amount: float | None = None
-    unit_size: float | None = None
-    pack_unit: str | None = None
-    units_per_pack: float | None = None
 
 
 class LinkProduct(BaseModel):
@@ -120,6 +133,8 @@ class PurchaseLine(BaseModel):
     product_id: int | None = None
     quantity: float = 1
     base_amount: float | None = None
+    unit_size: float | None = None
+    pack_unit: str | None = None
     units_per_pack: float | None = None
     price_p: int | None = None
 
@@ -167,14 +182,17 @@ TOOLS = {
     "add_line": (
         "add_line",
         "Add a product not on the list",
-        "Add a product that was on neither list. price_p is pence. "
+        "Add a product that was on neither list. price_p is pence for the whole line. "
+        "needed_amount is what is wanted in base units. quantity is packs; describe the pack with "
+        "unit_size + pack_unit (g, kg, ml, cl, l, each) and units_per_pack, e.g. 330, ml, 6. "
         "Set asked=true when a person was asked a question about it.",
     ),
     "patch_line": (
         "set_line",
         "Change a session line",
-        "Change a line's product, quantity, price_p (pence) or state: ready, in_basket, "
-        "unavailable or dropped (dropped means removed). Any change cancels approval.",
+        "Change a line's product, quantity (packs), pack (unit_size, pack_unit, units_per_pack), "
+        "needed_amount, price_p (pence, whole line) or state: ready, in_basket, unavailable or "
+        "dropped (dropped means removed). Any change cancels approval.",
     ),
     "approve": (
         "record_approval",
@@ -193,7 +211,8 @@ TOOLS = {
         "Change and add many lines in one call",
         "Prefer this to set_line/add_line when changing more than one line, for example "
         "recording every price after filling the basket. edits: [{line_id, product_id, quantity, "
-        "price_p, state}] (only the fields to change), adds: [{product_id, quantity, price_p}]. "
+        "price_p, state, unit_size, pack_unit, units_per_pack}] (only the fields to change), adds: "
+        "[{product_id, quantity, price_p, ...}]. "
         "All are applied or none. Returns the order once. Cancels any approval.",
     ),
     "abandon": (
@@ -232,10 +251,8 @@ TOOLS = {
     "new_product": (
         "add_product",
         "Add a product found at a shop",
-        "Include the shop's code if it shows one. Returns the existing product if known. Give the "
-        "pack size as unit_size + pack_unit (g, kg, ml, cl, l, each), and units_per_pack for a "
-        "multipack: a 6-pack of 330 ml cans is unit_size 330, pack_unit ml, units_per_pack 6. "
-        "Leave base_amount out. Sending these for a known product corrects its size.",
+        "Include the shop's code if it shows one. Returns the existing product if known. Pack "
+        "sizes are not kept on the product: record them on the order line.",
     ),
     "link_product": (
         "link_product",
@@ -254,31 +271,31 @@ TOOLS = {
 INSTRUCTIONS = """\
 Household shopping app. You prepare orders with a person; the app works out what is due. \
 Never place an order, or change a shop basket or account, without the person's say-so. \
-Prices are pence. Amounts use the item's base unit.
+Prices are pence. Amounts use the item's base unit (g, ml or each).
 
 Order workflow:
-1. start_order for one shop. Lines are suggested products, each with a reason. needs_product \
-lists due items with no product at this shop: find one on the shop's site, then add_product and \
-link_product (is_default=true) so it is not asked again.
-2. Review with the person. Ask only about unclear items, and pass asked=true on the call that \
-follows so questions are counted. For several lines use edit_lines (one call, all or none); \
-set_line changes quantity or product. state=dropped removes a \
-line (paused until the shop's next order). state=unavailable keeps it for next time. add_line \
-adds anything not on the list.
-3. Fill the basket in the browser and record each line's price_p from it.
-4. Show the person every item and the total including delivery. Only when they agree in the \
-chat, call record_approval with that total. Never approve for them. Any later change cancels \
-the approval, so confirm the new total.
-5. The person places the order. Then submit_order with the shop's order number, delivery date, \
-delivery_p, discount_p and the same total_p, with a unique idempotency-key (repeats are safe).
-6. If the person gives up, abandon_order. To change an order already submitted but not \
-finalised, reopen_order, edit, get approval again, then submit_order: it updates that order.
+1. start_order for one shop. Lines are suggested products with a reason and needed_amount. \
+needs_product lists due items with no product here: find one on the shop's site, then \
+add_product and link_product (is_default=true).
+2. Review with the person. Ask only about unclear items; pass asked=true on the next call so \
+questions are counted. Use edit_lines for several lines (all or none), set_line for one. \
+state=dropped removes a line (paused until the shop's next order); state=unavailable keeps it \
+for next time. add_line adds anything else; needed_amount is what they want, e.g. 12 cans.
+3. Fill the basket in the browser. Lines hold what is needed, not the pack: choose the pack on \
+the shop's page and record it: quantity (packs), unit_size, pack_unit, units_per_pack (two \
+6-packs of 330 ml: 2, 330, ml, 6) and price_p for the whole line. Check a prefilled pack \
+against the listing.
+4. Show the person every item and the total with delivery. Only when they agree in chat, call \
+record_approval with that total; never approve for them. Any change cancels approval.
+5. The person places the order. Then submit_order with the order number, delivery date, \
+delivery_p, discount_p, the same total_p and a unique idempotency-key (repeats are safe).
+6. abandon_order if they give up. To change a submitted, unfinalised order: reopen_order, \
+edit, approve again, submit_order (it updates that order).
 
-After delivery: get_history with state=placed lists orders with no final prices. Read the \
-order page or receipt, then finalise_order, marking price_changed, substituted or missing \
-lines. Shopping done in person: record_purchase; if total_mismatch, ask the person before \
-sending accept_difference=true. set_frequency needs a reason. Errors carry a code: read it and \
-explain in plain words.
+After delivery: get_history state=placed lists orders without final prices; read the order \
+page, then finalise_order, marking price_changed, substituted or missing lines. In-person \
+shopping: record_purchase; on total_mismatch ask before accept_difference=true. set_frequency \
+needs a reason. Read error codes and explain them plainly.
 """
 
 

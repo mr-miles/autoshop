@@ -2,9 +2,10 @@
 
 import hashlib
 import json
+import math
 from datetime import date
 
-from . import db, suggestions
+from . import db, packs, suggestions
 from .db import ApiError
 
 LIVE = ("open", "approved")
@@ -36,13 +37,25 @@ def _basket_total(conn, session_id):
     ).fetchone()[0]
 
 
-def _pack_text(prod):
-    """'6 x 330 ml' for a multipack, '2 l' for a single, None when the size is unknown."""
-    if not prod or not prod["pack_unit"]:
-        return None
-    size = f"{prod['unit_size']:g} {prod['pack_unit']}"
-    n = prod["units_per_pack"]
-    return f"{n:g} x {size}" if n != 1 else size
+PACK = ("unit_size", "pack_unit", "units_per_pack")
+
+
+def _pack_values(conn, item_id, product_id, unit_size, pack_unit, units_per_pack):
+    """The pack chosen for a line, checked; or, if none was given, how the product was last bought."""
+    given = (unit_size, pack_unit, units_per_pack)
+    if all(v is None for v in given):
+        return packs.last_bought(conn, product_id) or dict.fromkeys(PACK)
+    return _checked_pack(conn, item_id, dict(zip(PACK, given, strict=True)))
+
+
+def _checked_pack(conn, item_id, pack):
+    if pack["unit_size"] is None and pack["units_per_pack"] is not None:
+        raise ApiError(400, "invalid_request", "units_per_pack needs unit_size and pack_unit too.")
+    packs.resolve(pack["unit_size"], pack["pack_unit"], pack["units_per_pack"])
+    if item_id:
+        item = conn.execute("SELECT base_unit FROM item WHERE id=?", (item_id,)).fetchone()
+        packs.check_unit(pack["pack_unit"], item["base_unit"] if item else None)
+    return pack
 
 
 def view(conn, session_id):
@@ -68,6 +81,7 @@ def view(conn, session_id):
             if ln["item_id"]
             else []
         )
+        pack_amt = packs.amount(ln, prod)
         lines.append(
             {
                 "id": ln["id"],
@@ -75,9 +89,17 @@ def view(conn, session_id):
                 "item_id": ln["item_id"],
                 "product_id": ln["product_id"],
                 "name": prod["name"] if prod else None,
+                "needed_amount": ln["needed_amount"],
                 "quantity": ln["quantity"],
-                "units_per_pack": prod["units_per_pack"] if prod else None,
-                "pack": _pack_text(prod),
+                "unit_size": ln["unit_size"],
+                "pack_unit": ln["pack_unit"],
+                "units_per_pack": ln["units_per_pack"],
+                "pack": packs.text(ln["unit_size"], ln["pack_unit"], ln["units_per_pack"]),
+                "pack_amount": pack_amt,
+                "amount": ln["quantity"] * pack_amt if pack_amt else None,
+                "packs_for_need": math.ceil(ln["needed_amount"] / pack_amt - 1e-9)
+                if pack_amt and ln["needed_amount"]
+                else None,
                 "price_p": ln["price_p"],
                 "last_price_p": last_p,
                 "last_bought": last_on,
@@ -88,6 +110,17 @@ def view(conn, session_id):
         )
     total = _basket_total(conn, session_id)
     warnings = []
+    for ln in lines:
+        if ln["state"] in ("ready", "in_basket") and ln["amount"] and ln["needed_amount"]:
+            if ln["amount"] < ln["needed_amount"] - 1e-9:
+                warnings.append(
+                    {
+                        "code": "short_of_need",
+                        "line_id": ln["id"],
+                        "needed_amount": ln["needed_amount"],
+                        "amount": ln["amount"],
+                    }
+                )
     if shop["min_spend_p"] is not None and total < shop["min_spend_p"]:
         warnings.append(
             {
@@ -146,10 +179,20 @@ def start(conn, shop_id, today, person_id=None, actor="claude"):
         )
         sid = cur.lastrowid
         for s in sugg:
+            last = packs.last_bought(conn, s["product_id"]) or dict.fromkeys(PACK)
             conn.execute(
                 "INSERT INTO session_line(session_id,suggestion_id,item_id,product_id,quantity,"
-                "state,was_in_draft) VALUES (?,?,?,?,?,'ready',1)",
-                (sid, s["id"], s["item_id"], s["product_id"], s["quantity"]),
+                "needed_amount,unit_size,pack_unit,units_per_pack,state,was_in_draft) "
+                "VALUES (?,?,?,?,?,?,?,?,?,'ready',1)",
+                (
+                    sid,
+                    s["id"],
+                    s["item_id"],
+                    s["product_id"],
+                    s["quantity"],
+                    s["needed_amount"],
+                    *(last[k] for k in PACK),
+                ),
             )
     out = view(conn, sid)
     out["needs_product"] = needs
@@ -201,9 +244,19 @@ def reopen(conn, purchase_id, person_id=None):
             "SELECT * FROM purchase_line WHERE purchase_id=? ORDER BY id", (purchase_id,)
         ):
             conn.execute(
-                "INSERT INTO session_line(session_id,item_id,product_id,quantity,price_p,state,"
-                "was_in_draft) VALUES (?,?,?,?,?,'in_basket',0)",
-                (sid, ln["item_id"], ln["product_id"], ln["quantity"], ln["checkout_price_p"]),
+                "INSERT INTO session_line(session_id,item_id,product_id,quantity,unit_size,"
+                "pack_unit,units_per_pack,price_p,state,was_in_draft) "
+                "VALUES (?,?,?,?,?,?,?,?,'in_basket',0)",
+                (
+                    sid,
+                    ln["item_id"],
+                    ln["product_id"],
+                    ln["quantity"],
+                    ln["unit_size"],
+                    ln["pack_unit"],
+                    ln["units_per_pack"],
+                    ln["checkout_price_p"],
+                ),
             )
         db.log(
             conn,
@@ -258,6 +311,10 @@ def add_line(
     quantity=1,
     price_p=None,
     item_id=None,
+    needed_amount=None,
+    unit_size=None,
+    pack_unit=None,
+    units_per_pack=None,
     version=None,
     asked=False,
     actor="claude",
@@ -273,11 +330,21 @@ def add_line(
             "SELECT item_id FROM item_product WHERE product_id=?", (product_id,)
         ).fetchone()
         item_id = r[0] if r else None
+    pack = _pack_values(conn, item_id, product_id, unit_size, pack_unit, units_per_pack)
     with db.tx(conn):
         cur = conn.execute(
-            "INSERT INTO session_line(session_id,item_id,product_id,quantity,price_p,state,was_in_draft)"
-            " VALUES (?,?,?,?,?,'in_basket',0)",
-            (session_id, item_id, product_id, quantity, price_p),
+            "INSERT INTO session_line(session_id,item_id,product_id,quantity,needed_amount,"
+            "unit_size,pack_unit,units_per_pack,price_p,state,was_in_draft)"
+            " VALUES (?,?,?,?,?,?,?,?,?,'in_basket',0)",
+            (
+                session_id,
+                item_id,
+                product_id,
+                quantity,
+                needed_amount,
+                *(pack[k] for k in PACK),
+                price_p,
+            ),
         )
         db.log(
             conn,
@@ -287,7 +354,7 @@ def add_line(
             kind="added",
             record_type="session_line",
             record_id=cur.lastrowid,
-            after={"product_id": product_id, "quantity": quantity, "price_p": price_p},
+            after={"product_id": product_id, "quantity": quantity, "price_p": price_p, **pack},
         )
         _asked(conn, s, asked)
         _touch(conn, s)
@@ -303,6 +370,10 @@ def set_line(
     quantity=None,
     price_p=None,
     state=None,
+    needed_amount=None,
+    unit_size=None,
+    pack_unit=None,
+    units_per_pack=None,
     version=None,
     asked=False,
     actor="claude",
@@ -326,25 +397,45 @@ def set_line(
     changes = {
         k: v
         for k, v in dict(
-            product_id=product_id, quantity=quantity, price_p=price_p, state=state
+            product_id=product_id,
+            quantity=quantity,
+            price_p=price_p,
+            state=state,
+            needed_amount=needed_amount,
         ).items()
         if v is not None
     }
-    if not changes and not asked:
+    pack_update = {}
+    if any(v is not None for v in (unit_size, pack_unit, units_per_pack)):
+        given = dict(zip(PACK, (unit_size, pack_unit, units_per_pack), strict=True))
+        pack_update = _checked_pack(
+            conn, line["item_id"], {k: v if v is not None else line[k] for k, v in given.items()}
+        )
+    elif product_id is not None and product_id != line["product_id"]:
+        # the old pack belonged to the old product
+        pack_update = packs.last_bought(conn, product_id) or dict.fromkeys(PACK)
+    if not changes and not pack_update and not asked:
         return view(conn, session_id) if respond else None
     with db.tx(conn):
-        before = {k: line[k] for k in changes}
+        before = {k: line[k] for k in (*changes, *pack_update)}
+        changes = {**changes, **pack_update}
         if changes:
             conn.execute(
                 "UPDATE session_line SET " + ",".join(f"{k}=?" for k in changes) + " WHERE id=?",
                 (*changes.values(), line_id),
             )
             for k in changes:
+                if k in pack_update and before[k] == changes[k]:
+                    continue
                 kind = {
                     "product_id": "product",
                     "quantity": "amount",
                     "price_p": "price",
                     "state": "removed" if changes[k] == "dropped" else "state",
+                    "needed_amount": "need",
+                    "unit_size": "pack",
+                    "pack_unit": "pack",
+                    "units_per_pack": "pack",
                 }[k]
                 db.log(
                     conn,
@@ -382,6 +473,18 @@ def approve(conn, session_id, person_id, total_p, version=None):
     s = _live(conn, session_id)
     _check_version(s, version)
     current = _basket_total(conn, session_id)
+    missing = [
+        ln["id"]
+        for ln in view(conn, session_id)["lines"]
+        if ln["state"] in ("ready", "in_basket") and not ln["pack_amount"]
+    ]
+    if missing:
+        raise ApiError(
+            409,
+            "pack_missing",
+            "Every line needs the pack it is bought in (unit_size, pack_unit, units_per_pack).",
+            {"line_ids": missing},
+        )
     if total_p != current:
         raise ApiError(
             409,
@@ -544,10 +647,12 @@ def submit(
             if ln["state"] == "unavailable":  # ORD-10: stays pending for next time
                 continue
             prod = conn.execute("SELECT * FROM product WHERE id=?", (ln["product_id"],)).fetchone()
-            base = ln["quantity"] * prod["base_amount"] if prod["base_amount"] else ln["quantity"]
+            pack_amt = packs.amount(ln, prod)
+            base = ln["quantity"] * pack_amt if pack_amt else ln["quantity"]
             conn.execute(
                 "INSERT INTO purchase_line(purchase_id,item_id,product_id,name_as_sold,quantity,"
-                "base_amount,units_per_pack,checkout_price_p) VALUES (?,?,?,?,?,?,?,?)",
+                "base_amount,unit_size,pack_unit,units_per_pack,checkout_price_p) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?)",
                 (
                     pid,
                     ln["item_id"],
@@ -555,7 +660,9 @@ def submit(
                     prod["name"],
                     ln["quantity"],
                     base,
-                    prod["units_per_pack"],
+                    ln["unit_size"],
+                    ln["pack_unit"],
+                    ln["units_per_pack"],
                     ln["price_p"],
                 ),
             )

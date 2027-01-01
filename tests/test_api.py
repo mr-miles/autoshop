@@ -164,6 +164,10 @@ def test_instructions_fit_the_bridge_limit_and_name_real_tools(client):
         "delivery_p",
         "discount_p",
         "accept_difference",
+        "needed_amount",
+        "unit_size",
+        "pack_unit",
+        "units_per_pack",
     }
     unknown = {n for n in named if n not in ids and n not in args and not n.startswith("state")}
     assert not unknown, unknown
@@ -185,50 +189,42 @@ def test_link_product_body_is_optional(client):
     assert not op["requestBody"].get("required")
 
 
-def test_multipack_sizes_units_and_mismatch(client):
+def test_need_first_then_pack_on_the_line(client):
     s = client.get("/api/v1/shops", headers=H).json()["shops"][0]["id"]
-    cola = client.post("/api/v1/items", headers=H, json={"name": "cola", "base_unit": "ml"}).json()[
-        "id"
-    ]
-    eggs = client.post(
-        "/api/v1/items", headers=H, json={"name": "eggs", "base_unit": "each"}
+    cola = client.post(
+        "/api/v1/items", headers=H, json={"name": "cola cans", "base_unit": "ml"}
     ).json()["id"]
-    p = client.post(
-        "/api/v1/products",
-        headers=H,
-        json={
-            "shop_id": s,
-            "name": "Cola 6 x 330ml",
-            "unit_size": 330,
-            "pack_unit": "ml",
-            "units_per_pack": 6,
-        },
-    ).json()
-    assert p["base_amount"] == 1980 and p["units_per_pack"] == 6
-    two_l = client.post(
-        "/api/v1/products",
-        headers=H,
-        json={"shop_id": s, "name": "Milk 2L", "unit_size": 2, "pack_unit": "l"},
-    ).json()
-    assert two_l["base_amount"] == 2000
-    bad = client.put(f"/api/v1/items/{eggs}/products/{p['id']}", headers=H)
-    assert bad.status_code == 409 and bad.json()["error"]["code"] == "unit_mismatch"
-    assert client.put(f"/api/v1/items/{cola}/products/{p['id']}", headers=H).status_code == 200
-    clash = client.post(
-        "/api/v1/products",
-        headers=H,
-        json={"shop_id": s, "name": "x", "unit_size": 1, "pack_unit": "l", "base_amount": 5},
-    )
-    assert clash.status_code == 400
-    # two 6-packs: 2 packs, 12 cans, 3960 ml
+    p = client.post("/api/v1/products", headers=H, json={"shop_id": s, "name": "Cola cans"}).json()
+    assert "unit_size" not in p  # pack sizes are not kept on products
     sid = client.post("/api/v1/sessions", headers=H, json={"shop_id": s}).json()["id"]
+    url = f"/api/v1/sessions/{sid}/lines"
+    # the need is stated as an amount; no pack chosen yet, so it cannot be approved
     v = client.post(
-        f"/api/v1/sessions/{sid}/lines",
+        url,
         headers=H,
-        json={"product_id": p["id"], "quantity": 2, "price_p": 500},
+        json={"product_id": p["id"], "item_id": cola, "needed_amount": 3960, "price_p": 500},
     ).json()
     line = v["lines"][-1]
-    assert (line["quantity"], line["units_per_pack"], line["pack"]) == (2, 6, "6 x 330 ml")
+    assert line["needed_amount"] == 3960 and line["pack"] is None and line["amount"] is None
+    no_pack = client.post(
+        f"/api/v1/sessions/{sid}/approve", headers=H, json={"person_id": 1, "total_p": 500}
+    )
+    assert no_pack.status_code == 409 and no_pack.json()["error"]["code"] == "pack_missing"
+    # a pack of the wrong kind of unit is refused
+    bad = client.patch(f"{url}/{line['id']}", headers=H, json={"unit_size": 1, "pack_unit": "each"})
+    assert bad.status_code == 409 and bad.json()["error"]["code"] == "unit_mismatch"
+    # one 6-pack is short of the need; two is enough
+    v = client.patch(
+        f"{url}/{line['id']}",
+        headers=H,
+        json={"quantity": 1, "unit_size": 330, "pack_unit": "ml", "units_per_pack": 6},
+    ).json()
+    line = v["lines"][-1]
+    assert (line["pack"], line["pack_amount"], line["amount"]) == ("6 x 330 ml", 1980, 1980)
+    assert line["packs_for_need"] == 2
+    assert [w["code"] for w in v["warnings"]] == ["short_of_need"]
+    v = client.patch(f"{url}/{line['id']}", headers=H, json={"quantity": 2}).json()
+    assert v["warnings"] == [] and v["lines"][-1]["amount"] == 3960
     client.post(f"/api/v1/sessions/{sid}/approve", headers=H, json={"person_id": 1, "total_p": 500})
     r = client.post(
         f"/api/v1/sessions/{sid}/submit",
@@ -236,4 +232,16 @@ def test_multipack_sizes_units_and_mismatch(client):
         json={"shop_order_no": "Z1", "bought_on": "2027-01-05", "total_p": 500},
     ).json()
     pl = client.get(f"/api/v1/purchases/{r['purchase_id']}", headers=H).json()["lines"][0]
-    assert (pl["quantity"], pl["units_per_pack"], pl["base_amount"]) == (2, 6, 3960)
+    assert (pl["quantity"], pl["units_per_pack"], pl["unit_size"], pl["pack_unit"]) == (
+        2,
+        6,
+        330,
+        "ml",
+    )
+    assert pl["base_amount"] == 3960
+    # next time the same product starts from how it was last bought
+    sid2 = client.post("/api/v1/sessions", headers=H, json={"shop_id": s}).json()["id"]
+    v = client.post(
+        f"/api/v1/sessions/{sid2}/lines", headers=H, json={"product_id": p["id"], "item_id": cola}
+    ).json()
+    assert v["lines"][-1]["pack"] == "6 x 330 ml"

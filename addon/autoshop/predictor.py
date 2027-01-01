@@ -66,10 +66,15 @@ def next_due(last_date, last_amount, days_per_unit):
     return last_date + timedelta(days=round(last_amount * days_per_unit))
 
 
-def suggested_quantity(last_three_amounts, pack_size):
-    """Median of the last three amounts bought, in whole packs (at least 1)."""
+def typical_amount(last_three_amounts):
+    """Median of the last three amounts bought, in base units: what is usually needed."""
     a = sorted(last_three_amounts[-3:])
-    med = a[len(a) // 2] if len(a) % 2 else (a[len(a) // 2 - 1] + a[len(a) // 2]) / 2
+    return a[len(a) // 2] if len(a) % 2 else (a[len(a) // 2 - 1] + a[len(a) // 2]) / 2
+
+
+def suggested_quantity(last_three_amounts, pack_size):
+    """The typical amount as whole packs (at least 1), a first guess."""
+    med = typical_amount(last_three_amounts)
     if not pack_size:
         return max(1, round(med))
     return max(1, round(med / pack_size))

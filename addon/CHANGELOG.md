@@ -1,8 +1,8 @@
 # Changelog
 
 ## 0.1.7
-- Product pack sizes: add_product takes unit_size, pack_unit (g, kg, ml, cl, l, each) and units_per_pack, and works out base_amount. A 6-pack of 330 ml cans is 330 ml x 6. Linking a product measured in a different kind of unit to an item is refused (unit_mismatch).
-- Purchase lines record units_per_pack (6 for a 6-pack) beside quantity (packs), so two 6-packs is quantity 2, units_per_pack 6, base_amount 3,960 ml. Order lines show units_per_pack and the pack size.
+- Order lines state a need first (needed_amount, in the item's base unit: 12 cans) and the pack is recorded on the line when the order is made: quantity (packs), unit_size, pack_unit (g, kg, ml, cl, l, each) and units_per_pack. Two 6-packs of 330 ml cans is quantity 2, 330 ml, 6 per pack. Pack sizes are not kept on products.
+- Order lines show the pack, the total amount, how many packs meet the need, and a short_of_need warning. A line starts from the pack its product was last bought as. Approval needs every line to have a pack (pack_missing). A pack of the wrong kind of unit is refused (unit_mismatch). Purchase lines keep the pack as bought.
 - Database upgrade to schema version 2 (a copy is kept as autoshop.db.before-v1). It also deletes order 32, which the first import recorded as placed though it was dated in the future, and recalculates the frequencies that had counted it.
 - The history import no longer records orders dated in the future as placed: it lists them as orders_not_yet_delivered and leaves them out.
 

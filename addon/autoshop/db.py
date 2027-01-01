@@ -13,18 +13,21 @@ SCHEMA_VERSION = 2
 
 # version -> SQL or callable(conn) that upgrades a database from (version - 1) to version
 def _v2(conn):
-    """Pack sizes (units per pack, units bought). Also removes order 32, which the first import
+    """Pack sizes recorded on lines, and what is needed in base units. Also removes order 32, which the first import
     recorded as placed although it never was: it was dated in the future."""
     from datetime import date
 
     from . import suggestions
 
     for stmt in (
-        "ALTER TABLE product ADD COLUMN unit_size REAL",
-        "ALTER TABLE product ADD COLUMN pack_unit TEXT",
-        "ALTER TABLE product ADD COLUMN units_per_pack REAL NOT NULL DEFAULT 1",
+        "ALTER TABLE purchase_line ADD COLUMN unit_size REAL",
+        "ALTER TABLE purchase_line ADD COLUMN pack_unit TEXT",
         "ALTER TABLE purchase_line ADD COLUMN units_per_pack REAL",
-        "UPDATE purchase_line SET units_per_pack = 1",
+        "ALTER TABLE session_line ADD COLUMN needed_amount REAL",
+        "ALTER TABLE session_line ADD COLUMN unit_size REAL",
+        "ALTER TABLE session_line ADD COLUMN pack_unit TEXT",
+        "ALTER TABLE session_line ADD COLUMN units_per_pack REAL",
+        "ALTER TABLE suggestion ADD COLUMN needed_amount REAL",
     ):
         conn.execute(stmt)
     p = conn.execute(

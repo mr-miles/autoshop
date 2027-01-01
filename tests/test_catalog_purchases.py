@@ -73,8 +73,9 @@ def _placed_order(c):
     p1 = catalog.add_product(c, s, "Sausages A")["id"]
     p2 = catalog.add_product(c, s, "Beans")["id"]
     sess = sessions.start(c, s, TODAY)
-    sessions.add_line(c, sess["id"], p1, 1, 400, item_id=i)
-    sessions.add_line(c, sess["id"], p2, 1, 150)
+    pack = dict(unit_size=1, pack_unit="each")
+    sessions.add_line(c, sess["id"], p1, 1, 400, item_id=i, **pack)
+    sessions.add_line(c, sess["id"], p2, 1, 150, **pack)
     sessions.approve(c, sess["id"], 1, 550)
     r = sessions.submit(
         c, sess["id"], shop_order_no="Z", bought_on="2027-01-02", total_p=550, today=TODAY
