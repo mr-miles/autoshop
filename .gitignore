@@ -5,3 +5,4 @@ __pycache__/
 *.db
 .venv/
 addon/requirements.txt
+*.egg-info/

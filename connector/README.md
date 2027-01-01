@@ -61,3 +61,9 @@ because the API's description does not say where it lives.
 
 `connector/server.py` is a Python version of the same tools (run with `uv`). It is kept until the
 setup above has been proven on the PC, then it can be deleted.
+
+## If the tools do not appear
+
+Claude desktop writes logs to `%APPDATA%\Claude\logs` (`mcp.log` and `mcp-server-autoshop.log`).
+The usual causes are a wrong path to the `.exe`, single backslashes in the JSON, or an address
+that cannot be reached from the PC.
