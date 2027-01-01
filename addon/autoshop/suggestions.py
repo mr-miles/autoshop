@@ -188,6 +188,38 @@ def start_pause(conn, item_id, ends, today, ends_on=None, person_id=None):
         )
 
 
+def remove(conn, item_ids, today, person_id=None, actor="claude"):
+    """Items that were suggested or overdue but deliberately not bought this time (LIST-9).
+
+    Each pending suggestion is closed as removed, and the item is paused until the shop's next
+    order starts, exactly as if the line had been removed during an order (ORD-8).
+    """
+    removed = []
+    with db.tx(conn):
+        for item_id in dict.fromkeys(item_ids):  # no repeats, keep order
+            if not conn.execute("SELECT 1 FROM item WHERE id=?", (item_id,)).fetchone():
+                raise db.ApiError(404, "not_found", f"Item {item_id} not found")
+            for s in conn.execute(
+                "SELECT id FROM suggestion WHERE item_id=? AND outcome='pending'", (item_id,)
+            ).fetchall():
+                conn.execute(
+                    "UPDATE suggestion SET outcome='removed', outcome_at=?, version=version+1"
+                    " WHERE id=?",
+                    (db.now(), s["id"]),
+                )
+                db.log(
+                    conn,
+                    actor=actor,
+                    phase="ordering",
+                    kind="removed",
+                    record_type="suggestion",
+                    record_id=s["id"],
+                )
+            start_pause(conn, item_id, "next_start", today, person_id=person_id)
+            removed.append(item_id)
+    return {"removed": removed}
+
+
 def refresh(conn, today, shop_ids=None):
     """PRED-1/2/4: add the default product of each due usual to its preferred shop's list.
 

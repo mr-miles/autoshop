@@ -19,6 +19,11 @@ def item_view(conn, row, today):
     out = dict(row)
     out["frequency"] = dict(freq) if freq else None
     out["next_due"] = due[0].isoformat() if due else None
+    pause = conn.execute(
+        "SELECT ends, ends_on FROM pause WHERE item_id=? AND ended_at IS NULL", (row["id"],)
+    ).fetchone()
+    out["paused"] = dict(pause) if pause else None  # not suggested until this ends
+    out["overdue"] = bool(due and due[0] < today and not pause)
     return out
 
 

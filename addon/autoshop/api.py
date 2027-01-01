@@ -14,7 +14,7 @@ from pydantic import BaseModel
 from . import catalog, db, importer, purchases, sessions, suggestions
 from .db import ApiError
 
-VERSION = "0.1.10"
+VERSION = "0.1.11"
 MIN_KEY_LEN = 32
 
 
@@ -140,6 +140,10 @@ class PurchaseLine(BaseModel):
     price_p: int | None = None
 
 
+class RemoveSuggestions(BaseModel):
+    item_ids: list[int]
+
+
 class NewPurchase(BaseModel):
     shop_id: int
     bought_on: str
@@ -228,6 +232,14 @@ TOOLS = {
         "Starts a session holding the order's lines. Edit, get approval and submit_order "
         "again: that updates the same order. Refused once the order is finalised.",
     ),
+    "remove_suggestions": (
+        "remove_suggestions",
+        "Record items suggested or overdue but not bought",
+        "For items that were suggested or overdue but deliberately left out of an order, "
+        "especially one saved with record_purchase or reopened. Closes any pending suggestion as "
+        "removed and pauses the item until the shop's next order starts, as removing a line "
+        "during an order does.",
+    ),
     "list_purchases": (
         "get_history",
         "List purchases",
@@ -295,8 +307,8 @@ delivery_p, discount_p, the same total_p and a unique idempotency-key.
 edit, approve again, submit_order.
 
 After delivery: get_history state=placed lists orders without final prices; read the order \
-page, then finalise_order, marking price_changed, substituted or missing lines. In-person \
-shopping: record_purchase; on total_mismatch ask before accept_difference=true. Read error \
+page, then finalise_order, marking price_changed, substituted or missing lines. Items left out: \
+remove_suggestions. In-person shopping: record_purchase; on total_mismatch ask before accept_difference=true. Read error \
 codes and explain them plainly.
 """
 
@@ -415,6 +427,10 @@ def create_app(
     @app.post(f"{r}/purchases/{{pid}}/reopen", status_code=201, dependencies=guard)
     def reopen(pid: int, conn=Depends(conn_dep)):
         return sessions.reopen(conn, pid)
+
+    @app.post(f"{r}/suggestions/remove", dependencies=guard)
+    def remove_suggestions(body: RemoveSuggestions, conn=Depends(conn_dep)):
+        return suggestions.remove(conn, body.item_ids, today())
 
     @app.get(f"{r}/purchases", dependencies=guard)
     def list_purchases(
