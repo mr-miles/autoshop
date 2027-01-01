@@ -1,0 +1,22 @@
+name: Autoshop
+version: "0.1.0"
+slug: autoshop
+description: Suggests what the household needs from each shop and records what was ordered.
+url: https://github.com/mr-miles/autoshop
+arch:
+  - aarch64
+startup: application
+boot: auto
+init: false
+image: ghcr.io/mr-miles/autoshop-{arch}
+ports:
+  8100/tcp: 8100
+ports_description:
+  8100/tcp: API for Claude's connector. Home network only. Never forward this port.
+backup: cold
+options:
+  claude_key: ""
+  integration_key: ""
+schema:
+  claude_key: password
+  integration_key: password?
