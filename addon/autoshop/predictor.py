@@ -72,3 +72,26 @@ def suggested_quantity(last_three_amounts, pack_size):
     if not pack_size:
         return max(1, round(med))
     return max(1, round(med / pack_size))
+
+
+def next_order(order_dates, today, lookahead_days=None):
+    """PRED-12. order_dates: dates of the shop's regular (non one-off) orders.
+
+    Returns (date, due_now). The date is the last order plus the shop's look-ahead, or plus
+    the median gap between the last six orders. With no history: today + 7 days.
+    """
+    dates = sorted(set(order_dates))
+    if not dates:
+        return today + timedelta(days=7), False
+    last = dates[-1]
+    if lookahead_days:
+        gap = lookahead_days
+    elif len(dates) >= 2:
+        recent = dates[-6:]
+        gaps = sorted((b - a).days for a, b in zip(recent, recent[1:]))
+        n = len(gaps)
+        gap = gaps[n // 2] if n % 2 else (gaps[n // 2 - 1] + gaps[n // 2]) / 2
+    else:
+        gap = 7
+    due = last + timedelta(days=round(gap))
+    return due, today > due

@@ -1,0 +1,20 @@
+[project]
+name = "autoshop"
+version = "0.1.0"
+description = "Household shopping suggestions and order history (Home Assistant add-on)"
+requires-python = ">=3.12"
+dependencies = ["fastapi", "uvicorn", "openpyxl"]
+
+[dependency-groups]
+dev = ["pytest", "httpx", "ruff"]
+
+[tool.ruff]
+line-length = 100
+src = ["addon", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+
+[tool.pytest.ini_options]
+pythonpath = ["addon"]
+testpaths = ["tests"]
