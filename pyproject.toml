@@ -19,3 +19,6 @@ ignore = ["E501"]  # the formatter wraps code; long SQL strings are left alone
 [tool.pytest.ini_options]
 pythonpath = ["addon"]
 testpaths = ["tests"]
+
+[tool.ruff.lint.flake8-bugbear]
+extend-immutable-calls = ["fastapi.Depends", "fastapi.Header"]

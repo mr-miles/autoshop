@@ -1,0 +1,102 @@
+from datetime import date
+
+import pytest
+from fastapi.testclient import TestClient
+
+from autoshop import api, db
+
+KEY = "k" * 40
+H = {"Authorization": f"Bearer {KEY}"}
+
+
+@pytest.fixture
+def client(tmp_path):
+    path = str(tmp_path / "t.db")
+    app = api.create_app(path, KEY, today=lambda: date(2027, 1, 1))
+    conn = db.connect(path)
+    conn.execute("INSERT INTO person(id,name) VALUES (1,'Miles')")
+    conn.close()
+    return TestClient(app)
+
+
+def test_health_needs_no_key_but_data_does(client):
+    assert client.get("/api/v1/health").json()["status"] == "ok"
+    assert client.get("/api/v1/shops").json()["error"]["code"] == "key_missing"
+    bad = client.get("/api/v1/shops", headers={"Authorization": "Bearer nope"})
+    assert bad.status_code == 401 and bad.json()["error"]["code"] == "key_cancelled"
+
+
+def test_short_key_refused(tmp_path):
+    with pytest.raises(ValueError):
+        api.create_app(str(tmp_path / "x.db"), "short")
+
+
+def test_full_order_cycle_over_http(client):
+    s = client.get("/api/v1/shops", headers=H).json()["shops"][0]["id"]
+    item = client.post(
+        "/api/v1/items",
+        headers=H,
+        json={"name": "oats", "base_unit": "each", "preferred_shop_id": s},
+    ).json()["id"]
+    prod = client.post(
+        "/api/v1/products", headers=H, json={"shop_id": s, "name": "Oats 1kg", "base_amount": 1}
+    ).json()["id"]
+    assert (
+        client.put(
+            f"/api/v1/items/{item}/products/{prod}", headers=H, json={"is_default": True}
+        ).status_code
+        == 200
+    )
+    no_reason = client.post(
+        f"/api/v1/items/{item}/frequencies", headers=H, json={"days_per_unit": 7}
+    )
+    assert no_reason.status_code == 400 and no_reason.json()["error"]["code"] == "reason_required"
+    assert (
+        client.post(
+            f"/api/v1/items/{item}/frequencies",
+            headers=H,
+            json={"days_per_unit": 7, "reason": "weekly"},
+        ).status_code
+        == 201
+    )
+
+    sess = client.post("/api/v1/sessions", headers=H, json={"shop_id": s})
+    assert sess.status_code == 201
+    sess = sess.json()
+    assert len(sess["lines"]) == 1  # never bought, has a frequency -> suggested
+    again = client.post("/api/v1/sessions", headers=H, json={"shop_id": s})
+    assert again.status_code == 409 and again.json()["error"]["code"] == "session_already_open"
+
+    line = sess["lines"][0]["id"]
+    client.patch(f"/api/v1/sessions/{sess['id']}/lines/{line}", headers=H, json={"price_p": 350})
+    sub = {"shop_order_no": "N1", "bought_on": "2027-01-03", "total_p": 350}
+    r = client.post(
+        f"/api/v1/sessions/{sess['id']}/submit", headers={**H, "Idempotency-Key": "a"}, json=sub
+    )
+    assert r.status_code == 409 and r.json()["error"]["code"] == "not_approved"
+    assert (
+        client.post(
+            f"/api/v1/sessions/{sess['id']}/approve",
+            headers=H,
+            json={"person_id": 1, "total_p": 350},
+        ).status_code
+        == 200
+    )
+    r1 = client.post(
+        f"/api/v1/sessions/{sess['id']}/submit", headers={**H, "Idempotency-Key": "a"}, json=sub
+    )
+    r2 = client.post(
+        f"/api/v1/sessions/{sess['id']}/submit", headers={**H, "Idempotency-Key": "a"}, json=sub
+    )
+    assert r1.status_code == 201 and r1.json() == r2.json()
+    purchases = client.get("/api/v1/purchases?state=placed", headers=H).json()["purchases"]
+    assert len(purchases) == 1 and purchases[0]["checkout_total_p"] == 350
+
+
+def test_unknown_person_cannot_approve(client):
+    s = client.get("/api/v1/shops", headers=H).json()["shops"][0]["id"]
+    sess = client.post("/api/v1/sessions", headers=H, json={"shop_id": s}).json()
+    r = client.post(
+        f"/api/v1/sessions/{sess['id']}/approve", headers=H, json={"person_id": 99, "total_p": 0}
+    )
+    assert r.status_code == 404
