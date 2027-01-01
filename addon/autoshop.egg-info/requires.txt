@@ -1,0 +1,7 @@
+fastapi
+uvicorn
+openpyxl
+
+[connector]
+httpx>=0.29.0
+mcp>=2.4.1
