@@ -197,6 +197,19 @@ def test_a_receipt_session_closes_suggestions_bought_in_person(tmp_path):
     assert c.execute("SELECT outcome FROM suggestion WHERE item_id=2").fetchone()[0] == "pending"
 
 
+def test_a_receipt_matching_an_earlier_purchase_is_flagged(c, tmp_path):  # RCPT-4b
+    pid, s = _placed(c, tmp_path)  # Sainsbury's, 2027-01-09, 400
+    r = upload(c, tmp_path, shop_id=s, total_p=400)
+    assert r["warnings"] == []  # the date is not known yet
+    r = receipts.set_details(c, r["id"], today=TODAY, receipt_date="2027-01-09")
+    assert [w["purchase_id"] for w in r["warnings"]] == [pid]
+    assert receipts.queue(c)["receipts"][0]["warnings"][0]["code"] == "possible_duplicate"
+    sess = sessions.start(c, None, TODAY, receipt_id=r["id"])
+    assert "possible_duplicate" in [w["code"] for w in sess["warnings"]]
+    other = receipts.set_details(c, r["id"], today=TODAY, total_p=401)  # different total
+    assert other["warnings"] == []
+
+
 @pytest.fixture
 def client(tmp_path):
     path = str(tmp_path / "t.db")

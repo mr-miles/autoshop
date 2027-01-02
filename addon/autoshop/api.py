@@ -14,7 +14,7 @@ from pydantic import BaseModel
 from . import catalog, db, importer, purchases, receipts, sessions, suggestions
 from .db import ApiError
 
-VERSION = "0.1.14"
+VERSION = "0.1.15"
 MIN_KEY_LEN = 32
 
 
@@ -231,7 +231,7 @@ TOOLS = {
         "get_receipts",
         "List receipts waiting to be used",
         "Receipts a person uploaded that are not yet attached to a purchase, each with its "
-        "pages and the shop, total_p and receipt_date read so far. state=done lists attached ones.",
+        "pages, the shop, total_p and receipt_date read so far, and a possible_duplicate warning if they match an earlier purchase. state=done lists attached ones.",
     ),
     "get_receipt_page": (
         "get_receipt_page",

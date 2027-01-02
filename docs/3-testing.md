@@ -246,7 +246,7 @@ Each test is named after its requirement. M marks a manual test.
 | RCPT-3b | Submit with a total £1 different from the receipt’s | It is refused with the difference, and nothing is saved |
 | RCPT-3c | Start a session from a receipt whose shop has not been saved | It is refused with `receipt_unread` |
 | RCPT-4a | Upload the same file again | It is refused, with a link to the first |
-| RCPT-4b | Upload a new photo of the same receipt | A warning names the earlier purchase (stage 2) |
+| RCPT-4b | Upload a new photo of a receipt already recorded, then save its shop, date and total | A warning names the earlier purchase once the receipt’s shop, date and total are known |
 | RCPT-5 | Buy milk in person while it is on a shop’s list, through a receipt session | The suggestion closes as bought elsewhere, and milk’s next due date moves later |
 | RCPT-6a | Buy a usual 3 days after an order | It is recorded as missed, and can be dismissed (stage 2) |
 | RCPT-6b | Buy a usual 8 days after an order | It is not recorded as missed (stage 2) |

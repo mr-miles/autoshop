@@ -157,6 +157,8 @@ def view(conn, session_id):
                         "amount": ln["amount"],
                     }
                 )
+    if rc:
+        warnings += receipts.possible_duplicates(conn, rc)
     if shop["min_spend_p"] is not None and total < shop["min_spend_p"]:
         warnings.append(
             {

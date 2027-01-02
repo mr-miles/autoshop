@@ -27,6 +27,25 @@ def _row(conn, rid):
     return r
 
 
+def possible_duplicates(conn, r):
+    """RCPT-4b: earlier purchases with this receipt's shop, date and total. Only a warning: two
+    genuine shops can match. Nothing to check until all three are known."""
+    if r["state"] != "waiting" or None in (r["shop_id"], r["receipt_date"], r["total_p"]):
+        return []
+    return [
+        {
+            "code": "possible_duplicate",
+            "purchase_id": p["id"],
+            "message": "A purchase from this shop has the same date and total.",
+        }
+        for p in conn.execute(
+            "SELECT id FROM purchase WHERE shop_id=? AND bought_on=? AND state!='cancelled' "
+            "AND COALESCE(final_total_p, checkout_total_p)=? ORDER BY id",
+            (r["shop_id"], r["receipt_date"], r["total_p"]),
+        )
+    ]
+
+
 def view(conn, rid):
     r = _row(conn, rid)
     pages = conn.execute(
@@ -45,6 +64,7 @@ def view(conn, rid):
         "receipt_date": r["receipt_date"],
         "purchase_id": r["for_purchase_id"],
         "session_id": live["id"] if live else None,
+        "warnings": possible_duplicates(conn, r),
     }
 
 

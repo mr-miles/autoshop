@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.15
+- A receipt whose shop, date and total match an earlier purchase now carries a `possible_duplicate` warning (naming that purchase), in get_receipts and in the session started from it. It is a warning only, because two real shops can match. It appears once all three details are known, so after save_receipt_details.
+
 ## 0.1.14
 - Receipts. A person uploads, replaces and deletes receipt pages (JPEG, PNG or PDF; integration key only): `POST /api/v1/receipts` (the file as the body, with its Content-Type; optional `shop_id`, `total_p`, `receipt_date`), `POST /receipts/{id}/pages`, `PUT /receipts/{id}/pages/{n}`, `DELETE /receipts/{id}`. A page already uploaded is refused (`duplicate_receipt`). Files are kept in /data/receipts.
 - Claude gets three tools: `get_receipts` (the waiting queue), `get_receipt_page` (a page as base64 with its mime_type, which a bridge set to save media writes to a file for Claude to open) and `save_receipt_details` (shop_id, total_p, receipt_date, as read from the pages).
