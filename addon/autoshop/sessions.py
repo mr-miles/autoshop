@@ -5,7 +5,7 @@ import json
 import math
 from datetime import date
 
-from . import db, packs, suggestions
+from . import db, packs, purchases, receipts, suggestions
 from .db import ApiError
 
 LIVE = ("open",)
@@ -140,6 +140,11 @@ def view(conn, session_id):
             }
         )
     total = _basket_total(conn, session_id)
+    rc = (
+        conn.execute("SELECT * FROM receipt WHERE id=?", (s["receipt_id"],)).fetchone()
+        if s["receipt_id"]
+        else None
+    )
     warnings = []
     for ln in lines:
         if ln["state"] in ("ready", "in_basket") and ln["amount"] and ln["needed_amount"]:
@@ -176,6 +181,7 @@ def view(conn, session_id):
         "waiting": [],
         "questions_asked": s["questions_asked"],
         "amends_purchase_id": s["amends_purchase_id"],
+        "receipt": {k: rc[k] for k in ("id", "shop_id", "total_p", "receipt_date")} if rc else None,
     }
 
 
@@ -183,29 +189,65 @@ def draft(conn, session_id):  # ORD-2
     return json.loads(_row(conn, "order_session", session_id, "Session")["draft_json"])
 
 
-def start(conn, shop_id, today, person_id=None, actor="claude"):
+def start(conn, shop_id, today, person_id=None, actor="claude", receipt_id=None):
+    """An order session for a shop, or (receipt_id) a session that records a receipt.
+
+    A receipt session holds no suggestions: the receipt says what was bought. Submitting it
+    saves a final purchase, with the receipt attached.
+    """
+    receipt = None
+    if receipt_id is not None:
+        receipt = receipts.waiting(conn, receipt_id)
+        if shop_id is None:
+            shop_id = receipt["shop_id"]
+        if shop_id is None:
+            raise ApiError(
+                409,
+                "receipt_unread",
+                "Read the receipt first: save its shop with save_receipt_details.",
+                {"receipt_id": receipt_id},
+            )
+        if receipt["shop_id"] is not None and receipt["shop_id"] != shop_id:
+            raise ApiError(
+                409,
+                "receipt_shop_mismatch",
+                "That receipt is from another shop.",
+                {"receipt_shop_id": receipt["shop_id"], "shop_id": shop_id},
+            )
+        live = conn.execute(
+            "SELECT id FROM order_session WHERE receipt_id=? AND state='open'", (receipt_id,)
+        ).fetchone()
+    elif shop_id is None:
+        raise ApiError(400, "invalid_request", "Send a shop_id or a receipt_id.")
+    else:
+        live = conn.execute(
+            "SELECT id FROM order_session WHERE shop_id=? AND state IN ('open','approved') "
+            "AND receipt_id IS NULL",
+            (shop_id,),
+        ).fetchone()
     shop = _row(conn, "shop", shop_id, "Shop")
-    live = conn.execute(
-        "SELECT id FROM order_session WHERE shop_id=? AND state IN ('open','approved')", (shop_id,)
-    ).fetchone()
     if live:
         raise ApiError(
             409,
             "session_already_open",
-            "A session is already open for this shop.",
+            "A session is already open for this " + ("receipt." if receipt else "shop."),
             {"session_id": live["id"]},
         )
     with db.tx(conn):
-        suggestions.end_at_start(conn, shop_id, today)
-        needs = suggestions.refresh(conn, today, [shop_id])
-        sugg = conn.execute(
-            "SELECT * FROM suggestion WHERE shop_id=? AND outcome='pending' ORDER BY id", (shop_id,)
-        ).fetchall()
+        if receipt:
+            needs, sugg = [], []
+        else:
+            suggestions.end_at_start(conn, shop_id, today)
+            needs = suggestions.refresh(conn, today, [shop_id])
+            sugg = conn.execute(
+                "SELECT * FROM suggestion WHERE shop_id=? AND outcome='pending' ORDER BY id",
+                (shop_id,),
+            ).fetchall()
         snap = {"suggestions": [dict(r) for r in sugg], "waiting": [], "needs_product": needs}
         cur = conn.execute(
-            "INSERT INTO order_session(shop_id,state,started_by,started_at,draft_json) "
-            "VALUES (?,?,?,?,?)",
-            (shop["id"], "open", person_id, db.now(), json.dumps(snap)),
+            "INSERT INTO order_session(shop_id,state,started_by,started_at,draft_json,receipt_id) "
+            "VALUES (?,?,?,?,?,?)",
+            (shop["id"], "open", person_id, db.now(), json.dumps(snap), receipt_id),
         )
         sid = cur.lastrowid
         for s in sugg:
@@ -246,7 +288,8 @@ def reopen(conn, purchase_id, person_id=None):
             {"state": p["state"], "source": p["source"]},
         )
     live = conn.execute(
-        "SELECT id FROM order_session WHERE shop_id=? AND state IN ('open','approved')",
+        "SELECT id FROM order_session WHERE shop_id=? AND state IN ('open','approved') "
+        "AND receipt_id IS NULL",
         (p["shop_id"],),
     ).fetchone()
     if live:
@@ -560,8 +603,8 @@ def submit(
     conn,
     session_id,
     *,
-    shop_order_no,
-    bought_on,
+    shop_order_no=None,
+    bought_on=None,
     total_p,
     delivery_p=0,
     discount_p=0,
@@ -587,6 +630,14 @@ def submit(
                 )
             return json.loads(k["response_json"])
     s = _row(conn, "order_session", session_id, "Session")
+    receipt = (
+        conn.execute("SELECT * FROM receipt WHERE id=?", (s["receipt_id"],)).fetchone()
+        if s["receipt_id"]
+        else None
+    )
+    if receipt and not bought_on:
+        bought_on = receipt["receipt_date"]
+    db.check_date(bought_on, "bought_on")
     if s["state"] == "submitted":
         pid = (
             s["amends_purchase_id"]
@@ -608,6 +659,8 @@ def submit(
         )
     today = today or date.today()
     amends = s["amends_purchase_id"]
+    if receipt:
+        receipts.check_before_attach(conn, receipt["id"], shop_id=s["shop_id"], total_p=total_p)
     with db.tx(conn):
         before_items = set()
         if amends:
@@ -635,16 +688,19 @@ def submit(
         else:
             cur = conn.execute(
                 "INSERT INTO purchase(shop_id,source,session_id,shop_order_no,bought_on,state,"
-                "delivery_p,discount_p,checkout_total_p) VALUES (?,?,?,?,?,'placed',?,?,?)",
+                "delivery_p,discount_p,checkout_total_p,final_total_p) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?)",
                 (
                     s["shop_id"],
-                    "order",
+                    "receipt" if receipt else "order",
                     session_id,
                     shop_order_no,
                     bought_on,
+                    "final" if receipt else "placed",
                     delivery_p,
                     discount_p,
                     total_p,
+                    total_p if receipt else None,
                 ),
             )
             pid = cur.lastrowid
@@ -671,8 +727,8 @@ def submit(
             base = ln["quantity"] * pack_amt if pack_amt else ln["quantity"]
             conn.execute(
                 "INSERT INTO purchase_line(purchase_id,item_id,product_id,name_as_sold,quantity,"
-                "base_amount,unit_size,pack_unit,units_per_pack,checkout_price_p) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                "base_amount,unit_size,pack_unit,units_per_pack,checkout_price_p,final_price_p) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     pid,
                     ln["item_id"],
@@ -684,6 +740,7 @@ def submit(
                     ln["pack_unit"],
                     ln["units_per_pack"],
                     ln["price_p"],
+                    ln["price_p"] if receipt else None,
                 ),
             )
             lines_n += 1
@@ -694,16 +751,20 @@ def submit(
                     sugg["product_id"] != ln["product_id"] or sugg["quantity"] != ln["quantity"]
                 )
                 _close(conn, sugg, "ordered_changed" if changed else "ordered")
-        suggestions.end_for_order(conn, s["shop_id"])
-        for item_id in removed_items:  # paused until the shop's next order starts
-            suggestions.start_pause(conn, item_id, "next_start", today)
         conn.execute(
             "UPDATE order_session SET state='submitted', ended_at=? WHERE id=?",
             (db.now(), session_id),
         )
-        for item_id in bought_items | before_items:
-            suggestions.recalculate_frequency(conn, item_id, today)
-        suggestions.refresh(conn, today)
+        if receipt:  # RCPT-5: in person, so anything pending for these items was bought here
+            receipts.attach(conn, receipt["id"], pid, shop_id=s["shop_id"], total_p=total_p)
+            purchases._after_purchase(conn, bought_items, s["shop_id"], today, in_person=True)
+        else:
+            suggestions.end_for_order(conn, s["shop_id"])
+            for item_id in removed_items:  # paused until the shop's next order starts
+                suggestions.start_pause(conn, item_id, "next_start", today)
+            for item_id in bought_items | before_items:
+                suggestions.recalculate_frequency(conn, item_id, today)
+            suggestions.refresh(conn, today)
         db.log(
             conn,
             actor="claude",
@@ -714,7 +775,14 @@ def submit(
             record_id=pid,
             after=body,
         )
-        resp = {"purchase_id": pid, "lines": lines_n, "waiting_closed": [], "paused": removed_items}
+        resp = {
+            "purchase_id": pid,
+            "lines": lines_n,
+            "waiting_closed": [],
+            "paused": removed_items,
+            "state": "final" if receipt else "placed",
+            "receipt_id": receipt["id"] if receipt else None,
+        }
         if idempotency_key:
             conn.execute(
                 "INSERT INTO request_key(key,body_hash,response_json,at) VALUES (?,?,?,?)",

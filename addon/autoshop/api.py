@@ -11,15 +11,22 @@ from fastapi import Depends, FastAPI, Header, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from . import catalog, db, importer, purchases, sessions, suggestions
+from . import catalog, db, importer, purchases, receipts, sessions, suggestions
 from .db import ApiError
 
-VERSION = "0.1.13"
+VERSION = "0.1.14"
 MIN_KEY_LEN = 32
 
 
 class StartSession(BaseModel):
-    shop_id: int
+    shop_id: int | None = None
+    receipt_id: int | None = None
+
+
+class ReceiptDetails(BaseModel):
+    shop_id: int | None = None
+    total_p: int | None = None
+    receipt_date: str | None = None
 
 
 class AddLine(BaseModel):
@@ -80,7 +87,7 @@ class EditLines(BaseModel):
 
 class Submit(BaseModel):
     shop_order_no: str | None = None
-    bought_on: str
+    bought_on: str | None = None
     total_p: int
     delivery_p: int = 0
     discount_p: int = 0
@@ -149,8 +156,9 @@ class NewPurchase(BaseModel):
 
 class Finalise(BaseModel):
     total_p: int
+    receipt_id: int
     lines: list[dict] = []
-    receipt_id: int | None = None
+    accept_difference: bool = False
 
 
 # Tool names and descriptions, used as the OpenAPI operationId, summary and description so that
@@ -166,7 +174,9 @@ TOOLS = {
         "start_order",
         "Start an order for one shop",
         "Start an order session for one shop. Returns that shop's suggested lines, "
-        "and any items that are due but have no product at the shop.",
+        "and any items that are due but have no product at the shop. To record shopping done in "
+        "person instead, send receipt_id of a waiting receipt (its shop must be saved): the "
+        "session starts empty, and submit_order then saves a final purchase with that receipt.",
     ),
     "get_session": (
         "get_order",
@@ -198,7 +208,9 @@ TOOLS = {
     "submit": (
         "submit_order",
         "Record the order as placed",
-        "Call once the person has agreed and placed the order. total_p is the lines plus "
+        "Call once the person has agreed and placed the order. For a session started from a "
+        "receipt, the order number is not needed, bought_on defaults to the receipt's date, "
+        "total_p must equal the receipt's and the purchase is saved as final. total_p is the lines plus "
         "delivery_p less discount_p. Refused with price_missing, pack_missing, amount_check (a "
         "line buys under half or over twice its needed_amount: fix it, or send "
         "confirm_amounts=true if right) or total_mismatch. Send an Idempotency-Key header to make "
@@ -214,6 +226,24 @@ TOOLS = {
         "All are applied or none. Send ALL the lines in one call, with "
         "?detail=summary so the reply is short: totals, warnings and the ids of lines still "
         "without a price or pack.",
+    ),
+    "list_receipts": (
+        "get_receipts",
+        "List receipts waiting to be used",
+        "Receipts a person uploaded that are not yet attached to a purchase, each with its "
+        "pages and the shop, total_p and receipt_date read so far. state=done lists attached ones.",
+    ),
+    "get_receipt_page": (
+        "get_receipt_page",
+        "Read one page of a receipt",
+        "Returns the page as base64 data with its mime_type (image or PDF). A bridge set to save "
+        "media writes it to a file and gives you the path: open that file to read the receipt.",
+    ),
+    "patch_receipt": (
+        "save_receipt_details",
+        "Save what a receipt shows",
+        "After reading the receipt the person showed you: shop_id, total_p (pence) and "
+        "receipt_date (YYYY-MM-DD). Only the fields sent change. Refused once it is attached.",
     ),
     "abandon": (
         "abandon_order",
@@ -235,6 +265,8 @@ TOOLS = {
     "finalise": (
         "finalise_order",
         "Record what arrived and what was charged",
+        "Needs receipt_id: a waiting receipt from get_receipts for this shop, which is then "
+        "attached for good. Its total_p must match unless accept_difference=true. "
         "Lines not mentioned were delivered as ordered. A mentioned line has a line_id and "
         "result: price_changed, substituted (with a replacement) or missing.",
     ),
@@ -272,25 +304,23 @@ Order workflow:
 needs_product lists due items with no product here: find one on the shop's site, then \
 add_product and link_product (is_default=true).
 2. Review with the person. Ask only about unclear items; pass asked=true on the next call so \
-questions are counted. Use edit_lines for all changed lines in one call (all or none), with ?detail=summary to keep \
-replies short; set_line for one. \
-state=dropped removes a line (paused until the shop's next order); state=unavailable keeps it \
-for next time. add_line adds anything else; needed_amount is what they want, e.g. 12 cans.
-3. Fill the basket in the browser. Lines hold what is needed, not the pack: choose the pack on \
-the shop's page and record it: quantity (packs), unit_size, pack_unit, units_per_pack (two \
-6-packs of 330 ml: 2, 330, ml, 6) and price_p for the whole line. Never guess a pack: read \
-it from the listing, and check a prefilled one. amount_check means packs do not match the need.
-4. Show the person every item and the total with delivery. Continue only when they agree in \
-chat. Any later change needs their agreement again.
-5. The person places the order. Then submit_order with the order number, delivery date, \
-delivery_p, discount_p, the same total_p and a unique idempotency-key. Refusals list the lines to fix.
-6. abandon_order if they give up. To change a submitted, unfinalised order: reopen_order, \
-edit, submit_order.
+questions are counted. edit_lines changes many lines in one call (all or none): use \
+?detail=summary for short replies; set_line for one. state=dropped removes a line (paused until \
+the shop's next order); unavailable keeps it for next time. add_line adds anything else.
+3. Fill the basket in the browser. Lines hold the need (needed_amount, e.g. 12 cans), not the \
+pack: read the pack from the shop's listing, never guess: quantity (packs), unit_size, \
+pack_unit, units_per_pack (two 6-packs of 330 ml: 2, 330, ml, 6), price_p for the whole line. \
+amount_check means packs do not match the need.
+4. Show the person every item and the total with delivery. Continue only when they agree.
+5. The person places the order. Then submit_order: order number, delivery date, delivery_p, \
+discount_p, the same total_p, a unique idempotency-key. Refusals list the lines to fix.
+6. abandon_order if they give up. reopen_order changes an unfinalised order.
 
-After delivery: get_history state=placed lists orders without final prices; read the order \
-page, then finalise_order, marking price_changed, substituted or missing lines. \
-In-person shopping is recorded by a person, not you: never record an online order that way. Explain error codes \
-plainly.
+Receipts (a person uploads them): get_receipts lists those waiting. get_receipt_page gives a \
+page as a file to open; read it, then save_receipt_details (shop_id, total_p, receipt_date). Shopping in person: \
+start_order with receipt_id, add lines, submit_order (saved as final). After delivery, read \
+the order page, then finalise_order with a receipt_id; mark price_changed, substituted or \
+missing lines. Attached receipts cannot change. Explain error codes plainly.
 """
 
 
@@ -299,6 +329,7 @@ def create_app(
     claude_key: str | None = None,
     today: Callable[[], date] = date.today,
     integration_key: str | None = None,
+    receipts_dir: str | None = None,
 ) -> FastAPI:
     key = claude_key or os.environ.get("AUTOSHOP_CLAUDE_KEY", "")
     if len(key) < MIN_KEY_LEN:
@@ -309,6 +340,11 @@ def create_app(
             f"The integration key must be at least {MIN_KEY_LEN} characters and differ from "
             "the Claude key."
         )
+    receipts_root = (
+        receipts_dir
+        or os.environ.get("AUTOSHOP_RECEIPTS")
+        or os.path.join(os.path.dirname(os.path.abspath(db_path)), "receipts")
+    )
     db.migrate(db_path)  # QUAL-6: back up, upgrade, or restore
     db.connect(db_path).close()  # create the schema once
     app = FastAPI(
@@ -351,8 +387,8 @@ def create_app(
             raise ApiError(
                 403,
                 "person_only",
-                "Only a person can record shopping done without a session. Tell the person "
-                "what to record; online orders go through start_order and submit_order.",
+                "Only a person can do this. Tell the person what is needed; orders go through "
+                "start_order and submit_order.",
             )
 
     def conn_dep():
@@ -380,7 +416,7 @@ def create_app(
 
     @app.post(f"{r}/sessions", status_code=201, dependencies=guard)
     def start_session(body: StartSession, conn=Depends(conn_dep)):
-        return sessions.start(conn, body.shop_id, today())
+        return sessions.start(conn, body.shop_id, today(), receipt_id=body.receipt_id)
 
     @app.get(f"{r}/sessions/{{sid}}", dependencies=guard)
     def get_session(
@@ -494,6 +530,78 @@ def create_app(
     def new_frequency(iid: int, body: NewFrequency, conn=Depends(conn_dep)):
         fid = catalog.set_item_frequency(conn, iid, today=today(), **body.model_dump())
         return {"id": fid, "current": dict(suggestions.current_frequency(conn, iid))}
+
+    @app.get(f"{r}/receipts", dependencies=guard)
+    def list_receipts(state: str = "waiting", conn=Depends(conn_dep)):
+        return receipts.queue(conn, state)
+
+    @app.get(f"{r}/receipts/{{rid}}/pages/{{page_no}}", dependencies=guard)
+    def get_receipt_page(rid: int, page_no: int, conn=Depends(conn_dep)):
+        return receipts.read_page(conn, receipts_root, rid, page_no)
+
+    @app.patch(f"{r}/receipts/{{rid}}", dependencies=guard)
+    def patch_receipt(rid: int, body: ReceiptDetails, conn=Depends(conn_dep)):
+        return receipts.set_details(conn, rid, today=today(), **body.model_dump())
+
+    # Uploading, replacing and deleting are for a person (the integration key), not Claude.
+    # The body is the file itself; Content-Type says which kind.
+    @app.post(
+        f"{r}/receipts",
+        status_code=201,
+        dependencies=[Depends(person_only)],
+        include_in_schema=False,
+    )
+    async def upload_receipt(
+        request: Request,
+        shop_id: int | None = None,
+        total_p: int | None = None,
+        receipt_date: str | None = None,
+        conn=Depends(conn_dep),
+    ):
+        return receipts.upload(
+            conn,
+            receipts_root,
+            await request.body(),
+            request.headers.get("content-type"),
+            today=today(),
+            shop_id=shop_id,
+            total_p=total_p,
+            receipt_date=receipt_date,
+        )
+
+    @app.post(
+        f"{r}/receipts/{{rid}}/pages",
+        status_code=201,
+        dependencies=[Depends(person_only)],
+        include_in_schema=False,
+    )
+    async def add_receipt_page(rid: int, request: Request, conn=Depends(conn_dep)):
+        return receipts.add_page(
+            conn, receipts_root, rid, await request.body(), request.headers.get("content-type")
+        )
+
+    @app.put(
+        f"{r}/receipts/{{rid}}/pages/{{page_no}}",
+        dependencies=[Depends(person_only)],
+        include_in_schema=False,
+    )
+    async def replace_receipt_page(
+        rid: int, page_no: int, request: Request, conn=Depends(conn_dep)
+    ):
+        return receipts.replace_page(
+            conn,
+            receipts_root,
+            rid,
+            page_no,
+            await request.body(),
+            request.headers.get("content-type"),
+        )
+
+    @app.delete(
+        f"{r}/receipts/{{rid}}", dependencies=[Depends(person_only)], include_in_schema=False
+    )
+    def delete_receipt(rid: int, conn=Depends(conn_dep)):
+        return receipts.remove(conn, receipts_root, rid)
 
     @app.post(f"{r}/imports/history", dependencies=guard, include_in_schema=False)
     async def import_history(request: Request, conn=Depends(conn_dep)):

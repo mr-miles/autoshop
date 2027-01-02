@@ -162,6 +162,9 @@ def test_instructions_fit_the_bridge_limit_and_name_real_tools(client):
         "units_per_pack",
         "amount_check",
         "confirm_amounts",
+        "receipt_id",
+        "shop_id",
+        "receipt_date",
     }
     unknown = {n for n in named if n not in ids and n not in args and not n.startswith("state")}
     assert not unknown, unknown

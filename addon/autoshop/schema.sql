@@ -112,10 +112,13 @@ CREATE TABLE order_session (
   questions_asked INTEGER NOT NULL DEFAULT 0,
   draft_json TEXT NOT NULL,            -- both lists as they were at the start
   amends_purchase_id INTEGER REFERENCES purchase(id), -- set when an order is reopened
+  receipt_id INTEGER REFERENCES receipt(id),          -- set when started from a receipt
   version INTEGER NOT NULL DEFAULT 1
 );
 CREATE UNIQUE INDEX one_live_session_per_shop
-  ON order_session(shop_id) WHERE state IN ('open','approved');
+  ON order_session(shop_id) WHERE state IN ('open','approved') AND receipt_id IS NULL;
+CREATE UNIQUE INDEX one_live_session_per_receipt
+  ON order_session(receipt_id) WHERE state='open' AND receipt_id IS NOT NULL;
 
 -- The waiting list, and pauses
 CREATE TABLE waiting_item (
@@ -167,8 +170,11 @@ CREATE TABLE receipt (
   id INTEGER PRIMARY KEY,
   uploaded_by INTEGER REFERENCES person(id),
   uploaded_at TEXT NOT NULL,
-  for_purchase_id INTEGER REFERENCES purchase(id), -- set for an online order's final receipt
-  state TEXT NOT NULL CHECK (state IN ('waiting','done'))
+  for_purchase_id INTEGER REFERENCES purchase(id), -- set once attached: then it is fixed
+  state TEXT NOT NULL CHECK (state IN ('waiting','done')),
+  shop_id INTEGER REFERENCES shop(id), -- read from the receipt
+  total_p INTEGER,
+  receipt_date TEXT
 );
 CREATE TABLE receipt_page (
   receipt_id INTEGER NOT NULL REFERENCES receipt(id) ON DELETE CASCADE,

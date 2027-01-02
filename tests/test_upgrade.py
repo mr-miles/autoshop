@@ -2,7 +2,7 @@ import sqlite3
 
 import pytest
 
-from autoshop import api, db
+from autoshop import api, db, receipts
 
 
 def make(path):
@@ -29,12 +29,12 @@ def test_new_database_is_at_current_version(tmp_path):
 def test_successful_upgrade_keeps_a_copy(tmp_path):
     p = str(tmp_path / "a.db")
     make(p)
-    steps = {7: "ALTER TABLE person ADD COLUMN nick TEXT;\nUPDATE person SET nick='M'"}
-    assert db.migrate(p, target=7, migrations=steps) is True
+    steps = {8: "ALTER TABLE person ADD COLUMN nick TEXT;\nUPDATE person SET nick='M'"}
+    assert db.migrate(p, target=8, migrations=steps) is True
     c = db.connect(p)
-    assert db.schema_version(c) == 7
+    assert db.schema_version(c) == 8
     assert c.execute("SELECT nick FROM person").fetchone()[0] == "M"
-    assert names(p + ".before-v6") == ["Miles"]
+    assert names(p + ".before-v7") == ["Miles"]
 
 
 def test_failed_upgrade_restores_earlier_data(tmp_path):  # QUAL-6
@@ -46,9 +46,9 @@ def test_failed_upgrade_restores_earlier_data(tmp_path):  # QUAL-6
         conn.execute("ALTER TABLE nothing ADD COLUMN x")  # fails after the delete
 
     with pytest.raises(db.MigrationError):
-        db.migrate(p, target=7, migrations={7: bad})
+        db.migrate(p, target=8, migrations={8: bad})
     assert names(p) == ["Miles"]
-    assert db.schema_version(db.connect(p)) == 6
+    assert db.schema_version(db.connect(p)) == 7
     db.connect(p).execute("SELECT 1 FROM shop").fetchone()  # and the database still opens
 
 
@@ -207,6 +207,9 @@ def test_v4_sets_order_32_back_to_placed_so_it_can_be_finalised_or_reopened(tmp_
         c,
         32,
         total_p=0,
+        receipt_id=receipts.upload(
+            c, str(tmp_path / "r"), b"\xff\xd8\xffx", "image/jpeg", today=date(2027, 1, 5)
+        )["id"],
         lines=[{"line_id": line["id"], "result": "missing"}],
         today=date(2027, 1, 5),
     )

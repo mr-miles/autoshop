@@ -2,7 +2,7 @@
 
 from datetime import date
 
-from . import db, packs, suggestions
+from . import db, packs, receipts, suggestions
 from .db import ApiError
 
 
@@ -177,12 +177,28 @@ def _after_purchase(conn, bought, shop_id, today, in_person):
     suggestions.refresh(conn, today)
 
 
-def finalise(conn, pid, *, total_p, lines=(), receipt_id=None, today=None, actor="claude"):
-    """Record what arrived and what was charged (HIST-2, HIST-3, RCPT-7)."""
+def finalise(
+    conn,
+    pid,
+    *,
+    total_p,
+    receipt_id,
+    lines=(),
+    accept_difference=False,
+    today=None,
+    actor="claude",
+):
+    """Record what arrived and what was charged (HIST-2, HIST-3, RCPT-7).
+
+    Needs a waiting receipt, which is attached to the order and can no longer be changed.
+    """
     today = today or date.today()
     p = _purchase(conn, pid)
     if p["state"] != "placed":
         raise ApiError(409, "receipt_already_processed", "This order already has final prices.")
+    receipts.check_before_attach(
+        conn, receipt_id, shop_id=p["shop_id"], total_p=total_p, accept_difference=accept_difference
+    )
     changes = {ln["line_id"]: ln for ln in lines}
     own = {
         r["id"]: r for r in conn.execute("SELECT * FROM purchase_line WHERE purchase_id=?", (pid,))
@@ -269,10 +285,9 @@ def finalise(conn, pid, *, total_p, lines=(), receipt_id=None, today=None, actor
             "UPDATE purchase SET state='final', final_total_p=?, version=version+1 WHERE id=?",
             (total_p, pid),
         )
-        if receipt_id:
-            conn.execute(
-                "UPDATE receipt SET for_purchase_id=?, state='done' WHERE id=?", (pid, receipt_id)
-            )
+        receipts.attach(
+            conn, receipt_id, pid, shop_id=p["shop_id"], total_p=total_p, accept_difference=True
+        )
         db.log(
             conn,
             actor=actor,

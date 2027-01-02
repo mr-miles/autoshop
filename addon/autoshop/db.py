@@ -8,7 +8,7 @@ import sqlite3
 from datetime import UTC, datetime
 
 SCHEMA = os.path.join(os.path.dirname(__file__), "schema.sql")
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 
 # version -> SQL or callable(conn) that upgrades a database from (version - 1) to version
@@ -80,6 +80,27 @@ def _v6(conn):
     )
 
 
+def _v7(conn):
+    """Receipts carry their shop, total and date, and a session can start from one."""
+    for table, col, decl in (
+        ("receipt", "shop_id", "INTEGER REFERENCES shop(id)"),
+        ("receipt", "total_p", "INTEGER"),
+        ("receipt", "receipt_date", "TEXT"),
+        ("order_session", "receipt_id", "INTEGER REFERENCES receipt(id)"),
+    ):
+        if col not in [r[1] for r in conn.execute(f"PRAGMA table_info({table})")]:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")  # noqa: S608
+    conn.execute("DROP INDEX IF EXISTS one_live_session_per_shop")
+    conn.execute(
+        "CREATE UNIQUE INDEX one_live_session_per_shop ON order_session(shop_id) "
+        "WHERE state IN ('open','approved') AND receipt_id IS NULL"
+    )
+    conn.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS one_live_session_per_receipt "
+        "ON order_session(receipt_id) WHERE state='open' AND receipt_id IS NOT NULL"
+    )
+
+
 def _delete_order_32(conn, kinds):
     """Delete purchase 32 only if it is the wrong one, then recalculate. The wrong one has no
     session and one of the given (source, state) pairs."""
@@ -125,7 +146,7 @@ def _delete_order_32(conn, kinds):
     suggestions.refresh(conn, today)
 
 
-MIGRATIONS: dict = {2: _v2, 3: _v3, 4: _v4, 5: _v5, 6: _v6}
+MIGRATIONS: dict = {2: _v2, 3: _v3, 4: _v4, 5: _v5, 6: _v6, 7: _v7}
 
 SHOPS = [
     ("Sainsbury's", "online"),
@@ -142,6 +163,18 @@ class ApiError(Exception):
 
     def body(self):
         return {"error": {"code": self.code, "message": self.message, "details": self.details}}
+
+
+def check_date(value, what="date"):
+    """A real YYYY-MM-DD date, or a clear 400 in place of a crash."""
+    from datetime import date
+
+    try:
+        if not isinstance(value, str) or len(value) != 10:
+            raise ValueError
+        return date.fromisoformat(value)
+    except ValueError:
+        raise ApiError(400, "invalid_date", f"{what} must be a date as YYYY-MM-DD.") from None
 
 
 def now():

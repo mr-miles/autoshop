@@ -2,7 +2,7 @@ from datetime import date
 
 import pytest
 
-from autoshop import catalog, db, purchases, sessions, suggestions
+from autoshop import catalog, db, purchases, receipts, sessions, suggestions
 
 TODAY = date(2027, 1, 1)
 
@@ -12,6 +12,15 @@ def c():
     conn = db.connect()
     conn.execute("INSERT INTO person(id,name) VALUES (1,'Miles')")
     return conn
+
+
+JPEG = b"\xff\xd8\xff" + b"x" * 40
+
+
+def waiting_receipt(c, tmp_path, n=0, **details):
+    return receipts.upload(
+        c, str(tmp_path), JPEG + bytes([n]), "image/jpeg", today=TODAY, **details
+    )["id"]
 
 
 def shop_id(c, name="Sainsbury's"):
@@ -83,7 +92,7 @@ def _placed_order(c):
     return r["purchase_id"], i
 
 
-def test_finalise_substitution_and_missing(c):  # HIST-2, HIST-3, HIST-4
+def test_finalise_substitution_and_missing(c, tmp_path):  # HIST-2, HIST-3, HIST-4
     pid, item = _placed_order(c)
     assert purchases.list_purchases(c, state="placed")["purchases"][0]["id"] == pid
     p = purchases.get(c, pid)
@@ -92,6 +101,7 @@ def test_finalise_substitution_and_missing(c):  # HIST-2, HIST-3, HIST-4
         c,
         pid,
         total_p=325,
+        receipt_id=waiting_receipt(c, tmp_path),
         lines=[
             {
                 "line_id": sausages["id"],
@@ -113,10 +123,10 @@ def test_finalise_substitution_and_missing(c):  # HIST-2, HIST-3, HIST-4
     assert purchases.list_purchases(c, state="placed")["purchases"] == []
 
 
-def test_finalise_total_must_match(c):
+def test_finalise_total_must_match(c, tmp_path):
     pid, _ = _placed_order(c)
     with pytest.raises(db.ApiError) as e:
-        purchases.finalise(c, pid, total_p=1, today=TODAY)
+        purchases.finalise(c, pid, total_p=1, receipt_id=waiting_receipt(c, tmp_path), today=TODAY)
     assert e.value.code == "total_mismatch"
 
 

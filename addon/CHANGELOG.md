@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.14
+- Receipts. A person uploads, replaces and deletes receipt pages (JPEG, PNG or PDF; integration key only): `POST /api/v1/receipts` (the file as the body, with its Content-Type; optional `shop_id`, `total_p`, `receipt_date`), `POST /receipts/{id}/pages`, `PUT /receipts/{id}/pages/{n}`, `DELETE /receipts/{id}`. A page already uploaded is refused (`duplicate_receipt`). Files are kept in /data/receipts.
+- Claude gets three tools: `get_receipts` (the waiting queue), `get_receipt_page` (a page as base64 with its mime_type, which a bridge set to save media writes to a file for Claude to open) and `save_receipt_details` (shop_id, total_p, receipt_date, as read from the pages).
+- A receipt is fixed once attached: it cannot be changed, replaced or deleted (`receipt_attached`), and while a session is open on it, it cannot be deleted (`receipt_in_use`).
+- `finalise_order` now needs a `receipt_id` from the queue, which it attaches. The receipt's shop and total must match (`receipt_shop_mismatch`, `receipt_total_mismatch`, unless `accept_difference=true`).
+- `start_order` takes `receipt_id` in place of a shop: an empty session for shopping done in person. `submit_order` on it saves a **final** purchase with the receipt attached, takes the date from the receipt if `bought_on` is left out, needs no order number, and must equal the receipt's total. Pending suggestions for the items bought are closed as bought elsewhere. It does not block an online session for the same shop.
+- A `bought_on` that is not a date is refused with `invalid_date` (400) instead of an error 500.
+- Schema version 7. The add-on keeps receipts in /data/receipts (set AUTOSHOP_RECEIPTS to change).
+
 ## 0.1.13
 - The approval step is removed (record_approval and POST /sessions/{id}/approve). Claude fills the basket in the person's own browser, so the app could never stop an order, and it had to trust Claude that a person agreed. submit_order now does the checking instead: every line must have its price (price_missing) and pack (pack_missing), the amounts must be close to what was needed (amount_check, unless confirm_amounts=true) and the total must match (total_mismatch). The time of submission is recorded. A session left in the approved state is reopened by the upgrade (schema version 6). The instructions still tell Claude to get the person's agreement in the chat first.
 
