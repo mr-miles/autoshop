@@ -109,14 +109,14 @@ People use cards on their Home Assistant dashboards, for five things only: addin
 
 | ID | The app must |
 | --- | --- |
-| RCPT-1 | Let anyone upload a receipt as photos or a PDF, with several pages if needed, and say whether it is for shopping in person or for an online order. |
-| RCPT-2 | Show each receipt as “to be read” until Claude has processed it, then stop showing it. |
-| RCPT-3 | Save the lines Claude sends as a purchase. If they do not add up to the receipt’s total, save nothing and leave the receipt to be read, unless a person has accepted the difference in the chat. |
+| RCPT-1 | Let a person upload a receipt as photos or a PDF, with several pages if needed, and add to or replace its pages while it is waiting. |
+| RCPT-2 | Show each receipt as “to be read” until it is attached to a purchase, then stop showing it. |
+| RCPT-3 | Let Claude read a waiting receipt’s pages and save its shop, total and date. Start a session from a receipt, and when that session is submitted save a final purchase with the receipt attached. The lines must add up to the receipt’s total, unless a person has accepted the difference in the chat. |
 | RCPT-4 | Refuse a page that has been uploaded before, and warn when shop, date and total match an earlier purchase. |
 | RCPT-5 | Count a receipt from a shop visit towards frequencies, and close matching requests and suggestions. |
 | RCPT-6 | Record a usual bought in person within 7 days after an order as missed, and let Claude dismiss that when asked. |
-| RCPT-7 | Use an online order’s final receipt to set that order’s final prices, and take the order off the to-do list. |
-| RCPT-8 | Let anyone remove a receipt, with its images, until it has been processed. |
+| RCPT-7 | Require a waiting receipt of the same shop to finalise an online order, attach it, and check its total against the final total. |
+| RCPT-8 | Let a person remove a receipt, with its images, until it is attached. Once attached, a receipt can be neither replaced nor deleted. |
 
 ## Measuring accuracy
 
@@ -174,7 +174,7 @@ Some stage 1 requirements are met in a simpler way until later stages:
 
 - **Suggestions** are worked out when an order starts. The daily run (PRED-1) comes with the cards.
 - **Pausing** happens only when a suggestion is removed during an order (ORD-8). Claude can pause an item at other times from stage 2 (LIST-9).
-- **Receipts** are attached to the chat with Claude, which saves them as purchases (RCPT-3).
+- **Receipts** are uploaded by a person through the API with the integration key (there is no card yet). Claude opens the pages, saves what they show, and records them through a session (RCPT-1 to RCPT-3, RCPT-7, RCPT-8). Cards, and the photo upload from a phone, wait for stage 4. The app does not read images itself.
 - **Final prices** are read by Claude from the shop’s order page (HIST-2).
 - **Requests** are told to Claude during the review, because there is no waiting list yet (ORD-1).
 

@@ -236,8 +236,11 @@ CREATE TABLE receipt (
   id INTEGER PRIMARY KEY,
   uploaded_by INTEGER REFERENCES person(id),
   uploaded_at TEXT NOT NULL,
-  for_purchase_id INTEGER REFERENCES purchase(id), -- set for an online order's final receipt
-  state TEXT NOT NULL CHECK (state IN ('waiting','done'))
+  for_purchase_id INTEGER REFERENCES purchase(id), -- set once attached: then it is fixed
+  state TEXT NOT NULL CHECK (state IN ('waiting','done')),
+  shop_id INTEGER REFERENCES shop(id), -- read from the receipt by Claude, or given at upload
+  total_p INTEGER,
+  receipt_date TEXT
 );
 CREATE TABLE receipt_page (
   receipt_id INTEGER NOT NULL REFERENCES receipt(id) ON DELETE CASCADE,
@@ -434,9 +437,9 @@ These ten requests are all the integration can use. The last column shows which 
 | `POST /waiting` | Add a request in someone’s own words | Yes |
 | `PATCH /waiting/{id}` | Edit the wording, amount, note or wanted shop. People can edit only their own. | Yes |
 | `DELETE /waiting/{id}` | Remove a request that is no longer wanted. People can remove only their own. | Yes |
-| `GET /receipts` | List the receipts still to be read | Yes |
-| `POST /receipts` | Upload one or more pages as a form, with `for_purchase_id` if it is an online order’s final receipt | No |
-| `DELETE /receipts/{id}` | Remove a receipt and its images, only while it is still to be read | Yes |
+| `GET /receipts` | List the receipts still to be used (`?state=done` lists attached ones) | Yes |
+| `POST /receipts` | Upload a page (the file as the body, with its Content-Type), with optional `shop_id`, `total_p` and `receipt_date`. `POST /receipts/{id}/pages` adds a page and `PUT /receipts/{id}/pages/{n}` replaces one. | No |
+| `DELETE /receipts/{id}` | Remove a receipt and its images, only while it is waiting and has no open session | No |
 | `GET /events` | Stay connected and be told when something changes, so the cards can update | No |
 | `GET /health` | Check that the add-on is running, and its version. Returns no household data, and needs no key. | Yes |
 
@@ -462,11 +465,15 @@ Only Claude’s key can use the requests below. They are grouped by the job Clau
 
 | Request | Does |
 | --- | --- |
-| `GET /receipts/{id}/pages/{n}` | Fetch a page image or PDF |
-| `POST /receipts/{id}/result` | For shopping in person: send the shop, date, total and lines that were read |
-| `DELETE /receipts/{id}/pages` | Delete the images. The purchase stays. |
+| `GET /receipts?state=waiting` | The queue, each with its pages and the shop, total and date read so far |
+| `GET /receipts/{id}/pages/{n}` | One page as JSON: base64 `data` and `mime_type`. A bridge set to save media writes it to a file for Claude to open. |
+| `PATCH /receipts/{id}` | Save `shop_id`, `total_p` and `receipt_date` as read. Only while waiting. |
 
-A final receipt for an online order is read in the same way, then recorded with `POST /purchases/{id}/finalise` and its `receipt_id`.
+Uploading, replacing and deleting need the integration key and are not tools. Once a receipt is attached to a purchase it is fixed: changes are refused with `receipt_attached`, and a receipt with an open session cannot be deleted (`receipt_in_use`).
+
+**Shopping in person.** `POST /sessions` with `receipt_id` (its shop must be saved, or `receipt_unread`) starts an empty session, because the receipt says what was bought. `submit` on it needs no order number, takes `bought_on` from the receipt if left out, and must equal the receipt’s total (`receipt_total_mismatch`). It saves a purchase that is **final**, with the receipt attached, and closes pending suggestions for the items bought as bought elsewhere. It does not block an online session for the same shop.
+
+**Online orders.** `POST /purchases/{id}/finalise` needs a `receipt_id` of a waiting receipt from the same shop (`receipt_shop_mismatch`) whose total matches the final total unless `accept_difference` is true. The receipt is then attached.
 
 #### Purchase history
 
@@ -474,7 +481,7 @@ A final receipt for an online order is read in the same way, then recorded with 
 | --- | --- |
 | `GET /purchases?shop=1&item=12&state=placed` | Read and filter the history. `placed` lists orders with no final prices. |
 | `GET /purchases/{id}` | Read one purchase with its lines |
-| `POST /purchases` | Record shopping done without a session, such as a receipt attached to the chat |
+| `POST /purchases` | Record shopping done without a session. A person only (the integration key); Claude records receipts through a session. |
 | `POST /purchases/{id}/reopen` | Start a session to change a submitted order |
 | `POST /purchases/{id}/finalise` | Record what arrived and the prices charged |
 | `PATCH /purchases/{id}` | Correct a purchase, or mark it as one-off |
@@ -593,7 +600,7 @@ Idempotency-Key: 6f1c2f0e-31
 
 ### Example: recording the final prices
 
-Lines that are not mentioned are taken as delivered at the checkout price. Leave out receipt\_id if the prices came from the shop’s order page.
+Lines that are not mentioned are taken as delivered at the checkout price. `receipt_id` is required: it names a waiting receipt, which is attached.
 
 ```json
 POST /api/v1/purchases/57/finalise
@@ -604,19 +611,26 @@ POST /api/v1/purchases/57/finalise
                      "final_price_p": 325 } } ] }
 ```
 
-### Example: sending a receipt that has been read
+### Example: recording a receipt
+
+Claude opens the receipt’s pages and saves what they show:
 
 ```json
-POST /api/v1/receipts/14/result
-{ "shop_name": "Co-op", "bought_on": "2026-12-31", "total_p": 435,
-  "lines": [
-    { "name_as_sold": "SEMI SKIM MILK 2L", "item_id": 3, "quantity": 1,
-      "base_amount": 2000, "price_p": 185 },
-    { "name_as_sold": "SEEDED BLOOMER", "item_id": 9, "quantity": 1,
-      "price_p": 250 } ] }
+PATCH /api/v1/receipts/14
+{ "shop_id": 4, "total_p": 435, "receipt_date": "2026-12-31" }
 ```
 
-Claude asks the person about any line it cannot read before sending this. If the lines do not add up to the total, the app replies `total_mismatch`, saves nothing and leaves the receipt to be read. If the person accepts the difference, Claude sends it again with `accept_difference` set to true.
+Then it starts a session from the receipt, adds the lines with their packs and prices, and submits:
+
+```json
+POST /api/v1/sessions
+{ "receipt_id": 14 }
+
+POST /api/v1/sessions/71/submit
+{ "total_p": 435 }
+```
+
+Claude asks the person about any line it cannot read before submitting. If the total differs from the receipt’s, the app replies `receipt_total_mismatch` and saves nothing. The purchase is saved as final, with the receipt attached.
 
 ### Errors
 
@@ -634,7 +648,7 @@ Errors return a code that programs can act on, and a message for people.
 | 401 | `key_missing`, `key_cancelled` |
 | 403 | `not_allowed` |
 | 404 | `not_found` |
-| 409 | `session_already_open`, `price_missing`, `pack_missing`, `amount_check`, `total_mismatch`, `changed_by_someone_else`, `duplicate_receipt`, `receipt_already_processed` |
+| 409 | `session_already_open`, `price_missing`, `pack_missing`, `amount_check`, `total_mismatch`, `changed_by_someone_else`, `duplicate_receipt`, `receipt_already_processed`, `receipt_attached`, `receipt_in_use`, `receipt_unread`, `receipt_shop_mismatch`, `receipt_total_mismatch` |
 | 413 | `file_too_large` |
 | 422 | `import_total_mismatch` |
 
@@ -656,7 +670,7 @@ The API contains no rules. It calls these services.
 | Predictor | `calculate(item)`, `next_order(shop)`, `refresh_suggestions`, `replay(rule)` | Daily run, PurchaseService, Overview, API |
 | SessionService | `start`, `match`, `unmatch`, `set_line`, `submit`, `abandon`, `reopen_purchase` | API |
 | PurchaseService | `save`, `finalise`, `correct`, `export` | SessionService, ReceiptService, importer |
-| ReceiptService | `upload`, `queue`, `remove`, `save_result` | API |
+| ReceiptService | `upload`, `add_page`, `replace_page`, `remove`, `queue`, `read_page`, `set_details`, `attach` | API |
 | MeasureService | `by_order`, `by_item` | API |
 | ChangeLog | `record`, `undo` | Every service |
 | Events | `publish` | Every service |
@@ -715,7 +729,7 @@ The connector turns each tool into one API request. It adds the key, and passes 
 | `abandon_order` | `POST /sessions/{id}/abandon` |
 | `reopen_order` | `POST /purchases/{id}/reopen` |
 | `finalise_order` | `POST /purchases/{id}/finalise` |
-| `waiting_receipts`, `get_receipt_page`, `save_receipt`, `remove_receipt`, `delete_receipt_images` | The matching `/receipts` requests |
+| `get_receipts`, `get_receipt_page`, `save_receipt_details` | The matching `/receipts` requests |
 | `get_history`, `correct_purchase`, `export_history` | The matching `/purchases` requests |
 | `get_items`, `change_item`, `set_frequency`, `add_product`, `remember_wording`, `undo_change` | The matching `/items`, `/products`, `/wording-rules` and `/changes` requests |
 | `get_measures`, `replay_rule` | `GET /measures/...`, `POST /replays` |

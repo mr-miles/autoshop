@@ -60,7 +60,7 @@ The first version covers one complete order cycle, run with Claude. It has no ca
 4. The app saves what was suggested, changed and ordered. Anything removed is paused until that shop’s next order.
 5. At the start of the next order, Claude checks the last one for final prices and missing items.
 
-Receipts from shopping in person can be attached to the chat, and Claude saves them as purchases. Without them, the app would suggest things already bought in a shop.
+A person uploads receipts, and Claude reads them from the queue. A receipt from shopping in person starts a session that is saved as a final purchase. A receipt for an online order is attached when that order is finalised. Without receipts, the app would suggest things already bought in a shop.
 
 Later stages add, in order:
 

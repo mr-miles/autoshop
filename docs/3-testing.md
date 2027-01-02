@@ -240,19 +240,20 @@ Each test is named after its requirement. M marks a manual test.
 
 | Test | Do this | Expect |
 | --- | --- | --- |
-| RCPT-1 (M) | Upload two photos as one receipt, then a PDF, from a phone | Two receipts are waiting, the first with two pages |
-| RCPT-2 | Upload a receipt, then have Claude process it | It shows as “to be read”, then disappears from the card |
-| RCPT-3a | Send lines that add up to the total | The purchase is saved and the receipt is done |
-| RCPT-3b | Send lines that are £1 short | They are refused with the difference, no purchase is saved, and the receipt is still to be read |
-| RCPT-3c | Send the same lines again, with the difference accepted | The purchase is saved with the receipt’s total, and the difference is logged |
+| RCPT-1 | Upload a photo, add a second page, then replace the first | One receipt is waiting with two pages, and the old file is gone |
+| RCPT-2 | Upload a receipt, then use it in a session and submit | It is in the queue, then leaves it |
+| RCPT-3a | Have Claude save the shop, total and date, start a session from the receipt, add lines that add up and submit | A final purchase is saved with the receipt attached |
+| RCPT-3b | Submit with a total £1 different from the receipt’s | It is refused with the difference, and nothing is saved |
+| RCPT-3c | Start a session from a receipt whose shop has not been saved | It is refused with `receipt_unread` |
 | RCPT-4a | Upload the same file again | It is refused, with a link to the first |
-| RCPT-4b | Upload a new photo of the same receipt | A warning names the earlier purchase |
-| RCPT-5 | Buy milk in person while it is on the waiting list and a shop’s list | The request and the suggestion close, and milk’s next due date moves later |
-| RCPT-6a | Buy a usual 3 days after an order | It is recorded as missed, and can be dismissed |
-| RCPT-6b | Buy a usual 8 days after an order | It is not recorded as missed |
-| RCPT-7 | Upload a final receipt for an online order, then have Claude read it | That order has its final prices, no second purchase is created, and it leaves the to-do list |
-| RCPT-8a | Remove a receipt that is to be read, then upload the same file again | It leaves the card and the to-do count, its images are deleted, and the new upload is accepted |
-| RCPT-8b | Try to remove a processed receipt through the API | It is refused, and the purchase is unchanged |
+| RCPT-4b | Upload a new photo of the same receipt | A warning names the earlier purchase (stage 2) |
+| RCPT-5 | Buy milk in person while it is on a shop’s list, through a receipt session | The suggestion closes as bought elsewhere, and milk’s next due date moves later |
+| RCPT-6a | Buy a usual 3 days after an order | It is recorded as missed, and can be dismissed (stage 2) |
+| RCPT-6b | Buy a usual 8 days after an order | It is not recorded as missed (stage 2) |
+| RCPT-7a | Finalise a placed order with a waiting receipt from the same shop | The order has its final prices, the receipt is attached, and no second purchase is created |
+| RCPT-7b | Finalise without a receipt, or with one from another shop or with another total | It is refused (`receipt_shop_mismatch`, `receipt_total_mismatch`), unless the difference is accepted |
+| RCPT-8a | Remove a waiting receipt, then upload the same file again | Its images are deleted, and the new upload is accepted |
+| RCPT-8b | Try to remove, replace or change an attached receipt, or remove one with an open session | Each is refused (`receipt_attached`, `receipt_in_use`), and the purchase is unchanged |
 
 ### Measuring accuracy
 
